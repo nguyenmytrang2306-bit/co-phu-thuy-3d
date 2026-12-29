@@ -499,10 +499,7 @@ $('btn-undo').addEventListener('click', () => {
 });
 
 $('btn-hint')?.addEventListener('click', () => {
-  const best = controller.showAiHint();
-  if (best) {
-    showToast(`💡 Gợi ý AI: ${best.from.toUpperCase()} → ${best.to.toUpperCase()} (${best.san})`);
-  }
+  controller.showAiHint();
 });
 
 $('btn-resign').addEventListener('click', async () => {

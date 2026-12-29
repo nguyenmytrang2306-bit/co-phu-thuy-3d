@@ -149,8 +149,10 @@ function addBlackSculptRim(mat) {
 export async function loadWarriorAssetPack(onProgress = null) {
   const modelList = [
     ['knight', '/assets/models/knight/knight.gltf', 'Chiến binh Paladin'],
+    ['queen', '/assets/models/queen_maria/queen_maria.glb', 'Nữ hoàng Valkyrie'],
+    ['king', '/assets/models/king_monarch/king_monarch.glb', 'Đế vương Trường bào'],
     ['cannon', '/assets/models/cannon_01/cannon_01_1k.gltf', 'Đại bác cổ'],
-    ['horse', '/assets/models/horse_statue_01/horse_statue_01_1k.gltf', 'Chiến mã đá'],
+    ['horse', '/assets/models/warhorse/warhorse.glb', 'Chiến mã 4 chân'],
     ['chess', '/assets/models/chess_set/chess_set_1k.gltf', 'Tháp pháo đài'],
     ['sword', '/assets/models/antique_estoc/antique_estoc_1k.gltf', 'Trường kiếm Estoc'],
     ['hammer', '/assets/models/ornate_war_hammer/ornate_war_hammer_1k.gltf', 'Búa chiến Gothic'],
@@ -170,6 +172,8 @@ export async function loadWarriorAssetPack(onProgress = null) {
   );
 
   const knightGltf = results.knight;
+  const queenGltf = results.queen;
+  const kingGltf = results.king;
   const cannonGltf = results.cannon;
   const horseGltf = results.horse;
   const chessGltf = results.chess;
@@ -177,17 +181,39 @@ export async function loadWarriorAssetPack(onProgress = null) {
   const hammerGltf = results.hammer;
   const maceGltf = results.mace;
 
-  knightGltf.scene.updateMatrixWorld(true);
-  const kBox = new THREE.Box3().setFromObject(knightGltf.scene);
-  const kSize = new THREE.Vector3();
-  kBox.getSize(kSize);
-  const knightNativeH = Math.max(0.1, kSize.y);
+  const measureNativeH = (gltf) => {
+    gltf.scene.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(gltf.scene);
+    const sz = new THREE.Vector3();
+    b.getSize(sz);
+    return Math.max(0.1, sz.y);
+  };
+  const extractFirstMat = (gltf) => {
+    let m = null;
+    gltf.scene.traverse((c) => { if (c.isMesh && !m) m = c.material; });
+    return m;
+  };
 
-  // Extract Paladin's real diffuse & normal maps once
-  let paladinBaseMat = null;
-  knightGltf.scene.traverse((c) => {
-    if (c.isMesh && !paladinBaseMat) paladinBaseMat = c.material;
-  });
+  const knightNativeH = measureNativeH(knightGltf);
+  const queenNativeH = measureNativeH(queenGltf);
+  const kingNativeH = measureNativeH(kingGltf);
+
+  const paladinBaseMat = extractFirstMat(knightGltf);
+  const queenBaseMat = extractFirstMat(queenGltf);
+  const kingBaseMat = extractFirstMat(kingGltf);
+
+  // Track all shared GLTF geometries & compute vertex normals if missing (warhorse.glb ships with POSITION+UV only!)
+  const sharedGeos = new Set();
+  for (const g of Object.values(results)) {
+    g.scene.traverse((c) => {
+      if (c.isMesh && c.geometry) {
+        if (!c.geometry.attributes.normal) {
+          c.geometry.computeVertexNormals();
+        }
+        sharedGeos.add(c.geometry);
+      }
+    });
+  }
 
   // Real PolyHaven 1K Seamless Stone PBR textures
   const wStoneTex = {
@@ -224,6 +250,17 @@ export async function loadWarriorAssetPack(onProgress = null) {
         roughness: 0.64,
         metalness: 0.08,
         envMapIntensity: 1.15,
+      }),
+      frozenCape: new THREE.MeshStandardMaterial({
+        color: 0xe6dcc8,
+        map: wStoneTex.map,
+        normalMap: wStoneTex.normalMap,
+        normalScale: new THREE.Vector2(1.2, 1.2),
+        roughnessMap: wStoneTex.roughnessMap,
+        roughness: 0.64,
+        metalness: 0.08,
+        envMapIntensity: 1.15,
+        side: THREE.DoubleSide,
       }),
       inlay: new THREE.MeshStandardMaterial({
         color: 0xe6c87e,
@@ -269,6 +306,17 @@ export async function loadWarriorAssetPack(onProgress = null) {
         metalness: 0.32,
         envMapIntensity: 2.25,
       })),
+      frozenCape: addBlackSculptRim(new THREE.MeshStandardMaterial({
+        color: 0x9caac2,
+        map: bStoneTex.map,
+        normalMap: bStoneTex.normalMap,
+        normalScale: new THREE.Vector2(1.4, 1.4),
+        roughnessMap: bStoneTex.roughnessMap,
+        roughness: 0.34,
+        metalness: 0.32,
+        envMapIntensity: 2.25,
+        side: THREE.DoubleSide,
+      })),
       inlay: new THREE.MeshStandardMaterial({
         color: 0xf2b462,
         emissive: 0x4d2508,
@@ -294,11 +342,22 @@ export async function loadWarriorAssetPack(onProgress = null) {
     },
   };
 
+  const sharedMats = new Set([
+    ...Object.values(shared.w),
+    ...Object.values(shared.b),
+  ]);
+
   return {
     knightGltf,
     knightNativeH,
+    queenGltf,
+    queenNativeH,
+    kingGltf,
+    kingNativeH,
     knightClips: knightGltf.animations || [],
     paladinBaseMat,
+    queenBaseMat,
+    kingBaseMat,
     cannon: cannonGltf.scene,
     horse: horseGltf.scene,
     rookTower: chessGltf.scene.getObjectByName('piece_rook_white_01'),
@@ -306,6 +365,8 @@ export async function loadWarriorAssetPack(onProgress = null) {
     hammer: hammerGltf.scene,
     mace: maceGltf.scene,
     shared,
+    sharedGeos,
+    sharedMats,
   };
 }
 
@@ -435,101 +496,6 @@ function createFlowingCape(mat, { width = 0.76, length = 1.72, topFlare = 0.56, 
   return { mesh, updateCloth };
 }
 
-// Sculpted Pleated Goddess Gown Skirt (graceful flowing bell silhouette hiding chunky male greaves!)
-function createGoddessGown(silkMat, goldMat, height = 1.38) {
-  const g = new THREE.Group();
-  const geo = new THREE.CylinderGeometry(0.19, 0.53, height, 28, 12, true);
-  const pos = geo.attributes.position;
-  const baseCoords = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const v = Math.max(0, Math.min(1, (height * 0.5 - y) / height)); // 0 (waist) .. 1 (hem)
-    const ang = Math.atan2(x, z);
-    // Graceful S-curve flare + 10 soft vertical drapery pleats!
-    const bell = 0.86 + Math.pow(v, 1.15) * 0.30;
-    const pleat = 1.0 + Math.sin(ang * 10.0) * (0.02 + 0.068 * v);
-    const nx = x * bell * pleat;
-    const nz = z * bell * pleat;
-    const ny = y - height * 0.5; // Pivot at waist (y = 0 -> -height)
-    pos.setXYZ(i, nx, ny, nz);
-    baseCoords[i * 3] = nx;
-    baseCoords[i * 3 + 1] = ny;
-    baseCoords[i * 3 + 2] = nz;
-  }
-  geo.computeVertexNormals();
-  const skirtMesh = new THREE.Mesh(geo, silkMat);
-  skirtMesh.castShadow = true;
-  skirtMesh.receiveShadow = true;
-
-  // Cinched Golden Goddess Waist Girdle + Delicate Gold Hem Trim!
-  const waistBelt = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.032, 8, 22), goldMat);
-  waistBelt.rotation.x = Math.PI / 2;
-  waistBelt.position.y = -0.02;
-  const hemTrim = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.020, 6, 28), goldMat);
-  hemTrim.rotation.x = Math.PI / 2;
-  hemTrim.position.y = -height + 0.02;
-  g.add(skirtMesh, waistBelt, hemTrim);
-
-  let tick = 0;
-  function updateGown(t, speed = 0) {
-    const swayAmp = 0.024 + Math.min(0.11, speed * 0.025);
-    const trail = Math.min(0.22, speed * 0.04);
-    for (let i = 0; i < pos.count; i++) {
-      const bx = baseCoords[i * 3];
-      const by = baseCoords[i * 3 + 1];
-      const bz = baseCoords[i * 3 + 2];
-      const v = Math.min(1, Math.max(0, -by / height));
-      const flex = v * v;
-      const ripple = Math.sin(t * 2.5 - v * 3.8 + bx * 4.0) * swayAmp * flex;
-      pos.setXYZ(i, bx + ripple * 0.5, by, bz - trail * flex + ripple);
-    }
-    pos.needsUpdate = true;
-    hemTrim.position.z = -trail * 0.72;
-    if (++tick % 3 === 0) geo.computeVertexNormals();
-  }
-
-  return { group: g, updateGown };
-}
-
-// Graceful Floating Celestial Silk Ribbon (streams gently from Goddess shoulders!)
-function createFlowingRibbon(mat, side = 1, length = 1.48) {
-  const geo = new THREE.PlaneGeometry(0.14, length, 2, 14);
-  const pos = geo.attributes.position;
-  const baseCoords = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const v = Math.max(0, Math.min(1, (length * 0.5 - pos.getY(i)) / length));
-    const rx = x * (1 - v * 0.35) + side * (0.14 * Math.sin(v * Math.PI * 0.85));
-    const ry = -v * length;
-    const rz = -0.14 * v - 0.16 * v * v;
-    pos.setXYZ(i, rx, ry, rz);
-    baseCoords[i * 3] = rx;
-    baseCoords[i * 3 + 1] = ry;
-    baseCoords[i * 3 + 2] = rz;
-  }
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, mat);
-
-  function updateRibbon(t, speed = 0) {
-    const amp = 0.08 + Math.min(0.18, speed * 0.03);
-    const drag = Math.min(0.55, speed * 0.09);
-    for (let i = 0; i < pos.count; i++) {
-      const bx = baseCoords[i * 3];
-      const by = baseCoords[i * 3 + 1];
-      const bz = baseCoords[i * 3 + 2];
-      const v = Math.min(1, Math.max(0, -by / length));
-      const flex = v * v;
-      const sx = Math.sin(t * 3.1 - v * 4.8 + side * 1.4) * amp * flex;
-      const sz = Math.cos(t * 2.6 - v * 4.2 + side) * (amp * 0.75) * flex;
-      pos.setXYZ(i, bx + sx, by + drag * 0.25 * flex, bz - drag * flex + sz);
-    }
-    pos.needsUpdate = true;
-  }
-  return { mesh, updateRibbon };
-}
-
 // =========================================================================
 // FACTORY: CREATES ONE OF THE 6 PETRIFIED-TO-LIVING REAL-HUMAN WARRIORS
 // Uses shared frozen stone material at rest (ultra-fast!), swaps smoothly to
@@ -556,12 +522,17 @@ export function createPetrifiedWarrior(pack, type, color) {
     meshEntries.push({ mesh, frozenMat, livingSourceMat, livingMat: null, isCape });
   }
 
-  // Share at most 2 living shader materials per unit (1 for body/armor, 1 for cape) -> ZERO freeze on Cannon!
+  // Share at most 2 living shader materials per unit (1 for character body, 1 for stone-synced cape) -> ZERO stall!
   let sharedUnitLivingMat = null;
+  const charBaseSourceMat =
+    type === 'q' ? (pack.queenBaseMat || pack.paladinBaseMat) :
+    type === 'k' ? (pack.kingBaseMat || pack.paladinBaseMat) :
+    pack.paladinBaseMat;
+
   function ensureLivingMaterials() {
     if (livingMaterialsBuilt) return;
     livingMaterialsBuilt = true;
-    const baseSrc = pack.paladinBaseMat || sh.frozen;
+    const baseSrc = charBaseSourceMat || sh.frozen;
     sharedUnitLivingMat = baseSrc.clone();
     patchPetrifyMaterial(sharedUnitLivingMat, unitUniforms, isWhite);
 
@@ -576,33 +547,37 @@ export function createPetrifiedWarrior(pack, type, color) {
     }
   }
 
-  // Heavy Stone Plinth
-  const plinthR = type === 'k' || type === 'r' || type === 'n' ? 0.72 : 0.64;
+  // Heavy Stone Plinth (slightly elongated oval on Knight so all 4 warhorse hooves plant solidly on stone!)
+  const plinthR = type === 'n' ? 0.78 : type === 'k' || type === 'r' ? 0.72 : 0.64;
   const plinthH = 0.16;
-  const plinthBase = new THREE.Mesh(new THREE.CylinderGeometry(plinthR * 0.94, plinthR * 1.04, plinthH, 10), sh.frozenProp);
+  const plinthBase = new THREE.Mesh(new THREE.CylinderGeometry(plinthR * 0.94, plinthR * 1.04, plinthH, 12), sh.frozenProp);
   plinthBase.position.y = plinthH * 0.5;
+  if (type === 'n') plinthBase.scale.z = 1.16;
   plinthBase.castShadow = true;
   plinthBase.receiveShadow = true;
-  const plinthRing = new THREE.Mesh(new THREE.TorusGeometry(plinthR * 0.96, 0.028, 8, 20), sh.inlay);
+  const plinthRing = new THREE.Mesh(new THREE.TorusGeometry(plinthR * 0.96, 0.028, 8, 24), sh.inlay);
   plinthRing.rotation.x = Math.PI / 2;
+  if (type === 'n') plinthRing.scale.y = 1.16;
   plinthRing.position.y = plinthH - 0.02;
   body.add(plinthBase, plinthRing);
 
-  // Helper to instantiate an independent Paladin SkinnedMesh with selective native sub-meshes
-  function spawnPaladin(targetHeight, { showSword = true, showShield = true, showHelmet = true } = {}) {
-    const char = SkeletonUtils.clone(pack.knightGltf.scene);
-    const scale = targetHeight / pack.knightNativeH;
+  // Helper to instantiate an independent Mixamo SkinnedMesh (Paladin, Valkyrie Queen Maria, or Sovereign King Monarch!)
+  function spawnCharacter(srcGltf, nativeH, targetHeight, { showSword = true, showShield = true, showHelmet = true } = {}) {
+    const char = SkeletonUtils.clone(srcGltf.scene);
+    const scale = targetHeight / nativeH;
     char.scale.setScalar(scale);
 
+    let mainCastAssigned = false;
     char.traverse((c) => {
       if (!c.isMesh) return;
       const n = c.name || '';
       if (/sword/i.test(n) && !showSword) { c.visible = false; return; }
       if (/shield/i.test(n) && !showShield) { c.visible = false; return; }
       if (/helmet/i.test(n) && !showHelmet) { c.visible = false; return; }
-      const origMat = c.material;
-      // Only main body casts shadows -> 65% faster shadow pass with full silhouette shadows!
-      registerMesh(c, sh.frozen, origMat, /Paladin_J_Nordstrom$/i.test(n));
+      const origMat = Array.isArray(c.material) ? c.material[0] : c.material;
+      const cast = !mainCastAssigned;
+      if (cast) mainCastAssigned = true;
+      registerMesh(c, sh.frozen, origMat, cast);
     });
 
     const mixer = new THREE.AnimationMixer(char);
@@ -641,6 +616,10 @@ export function createPetrifiedWarrior(pack, type, color) {
     return { char, mixer, actions, bones, restQuats, scale };
   }
 
+  function spawnPaladin(targetHeight, opts = {}) {
+    return spawnCharacter(pack.knightGltf, pack.knightNativeH, targetHeight, opts);
+  }
+
   function addProp(srcObj, targetHeight, castShadow = false) {
     const prop = normalizeStatic(srcObj, targetHeight);
     prop.traverse((c) => {
@@ -670,9 +649,6 @@ export function createPetrifiedWarrior(pack, type, color) {
   let queenRuneRing = null;
   let queenOrbRing = null;
   let flowingCape = null;
-  let queenGown = null;
-  let queenRibbons = [];
-  let kingRobeGroup = null;
   let crownRef = null;
   let height = 2.05;
 
@@ -796,26 +772,25 @@ export function createPetrifiedWarrior(pack, type, color) {
     }
     height = 3.04;
   } else if (type === 'n') {
-    // 4. KNIGHT — MOUNTED CAVALRY (Angled 3/4 Profile = Unmistakable Rearing Horse Silhouette from Opposite Side!)
+    // 4. KNIGHT — REAL 4-LEGGED SADDLED WARHORSE + SEATED ARMORED CAVALRYMAN (ZERO sinking into vertical horse neck!)
     horse = new THREE.Group();
-    horse.position.set(0, plinthH, -0.04);
-    // Angle 32 deg so from straight across the board you IMMEDIATELY see the iconic curved horse neck & rearing front hooves!
-    horse.rotation.y = 0.54;
-    const horseMesh = addProp(pack.horse, 2.26, true);
+    horse.position.set(0, plinthH, 0);
+    // Slight 20 deg heroic 3/4 turn at rest so horse profile, saddle & mounted knight all read clearly from across the board!
+    horse.rotation.y = 0.34;
+
+    const horseMesh = addProp(pack.horse, 1.66, true);
+    // warhorse.glb faces -X natively -> +PI/2 points head & bridle dead straight forward (+Z)!
     horseMesh.rotation.y = Math.PI / 2;
-    // Gleaming metallic horse breast-collar so dark warhorse silhouette pops clearly!
-    const bardingRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.036, 8, 20), sh.inlay);
-    bardingRing.position.set(0, 1.25, 0.24);
-    bardingRing.rotation.x = 0.65;
-    horse.add(horseMesh, bardingRing);
+    horse.add(horseMesh);
     body.add(horse);
 
-    paladin = spawnPaladin(1.52, { showSword: false, showShield: true, showHelmet: true });
-    paladin.char.position.set(0, 0.84, -0.02);
-    paladin.char.rotation.x = 0.08;
+    // Armored Paladin seated squarely ON TOP OF THE LEATHER SADDLE (hips flush with saddle seat, 100% torso/head/shield visible!)
+    paladin = spawnPaladin(1.50, { showSword: false, showShield: true, showHelmet: true });
+    paladin.char.position.set(0, 0.54, 0.02);
+    paladin.char.rotation.x = 0.04;
     horse.add(paladin.char);
 
-    weapon = normalizeStatic(pack.mace, 1.32);
+    weapon = normalizeStatic(pack.mace, 1.28);
     weapon.traverse((c) => { if (c.isMesh) { c.material = sh.inlay; c.castShadow = false; } });
     if (paladin.bones.rightHand) {
       const bInv = getBoneInvScale(paladin.bones.rightHand);
@@ -824,189 +799,118 @@ export function createPetrifiedWarrior(pack, type, color) {
       weapon.rotation.set(Math.PI * 0.48, 0, 0);
       paladin.bones.rightHand.add(weapon);
     }
-    height = 2.96;
+    height = 2.48;
   } else if (type === 'q') {
-    // 5. SUPREME ROYAL QUEEN — Most Precious & Unmistakable Piece on the Board!
-    // Double-stepped royal dais + Glowing Gothic Sunburst Halo Arch + 9-Spire Jewelled Crown
-    // + Radiant Arcane Orb + Dual-Layer Royal Mantle + Golden-Gleaming Estoc Longsword!
+    // 5. QUEEN — REAL 3D VALKYRIE GODDESS QUEEN (Maria) + UNIFIED STONE-TO-SILK FLOWING CAPE + 4 FLOATING ARCANE SWORDS!
     const queenStep = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.64, 0.14, 12), sh.inlay);
     queenStep.position.y = plinthH + 0.07;
     queenStep.castShadow = true;
-    const queenGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.036, 8, 28), sh.gem);
+    const queenGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.030, 8, 28), sh.gem);
     queenGlowRing.rotation.x = Math.PI / 2;
     queenGlowRing.position.y = plinthH + 0.13;
-    // Rotating Arcane Rune Ring hovering around Queen's dais!
+
+    // Subtle Arcane Rune Ring around dais
     queenRuneRing = new THREE.Group();
-    queenRuneRing.position.y = plinthH + 0.18;
-    const outerRune = new THREE.Mesh(new THREE.RingGeometry(0.66, 0.74, 24), sh.gem);
+    queenRuneRing.position.y = plinthH + 0.16;
+    const outerRune = new THREE.Mesh(new THREE.RingGeometry(0.64, 0.70, 24), sh.gem);
     outerRune.rotation.x = -Math.PI / 2;
-    const hexRune = new THREE.Mesh(new THREE.RingGeometry(0.50, 0.56, 6), sh.inlay);
-    hexRune.rotation.x = -Math.PI / 2;
-    queenRuneRing.add(outerRune, hexRune);
+    queenRuneRing.add(outerRune);
     body.add(queenStep, queenGlowRing, queenRuneRing);
 
-    const qBaseY = plinthH + 0.16;
-    paladin = spawnPaladin(2.44, { showSword: false, showShield: false, showHelmet: false });
-    // Slender, graceful Goddess silhouette (narrower waist/shoulders so she looks distinctly feminine & divine!)
-    paladin.char.scale.x *= 0.72;
-    paladin.char.scale.z *= 0.72;
+    const qBaseY = plinthH + 0.14;
+    // Real female 3D Valkyrie Warrior Goddess model (natural feminine proportions, sculpted hair & ornate Valkyrie armor!)
+    paladin = spawnCharacter(pack.queenGltf, pack.queenNativeH, 2.38, {
+      showSword: false,
+      showShield: false,
+      showHelmet: true,
+    });
     paladin.char.position.y = qBaseY;
     body.add(paladin.char);
 
-    // Rich Flowing Goddess Silk Materials (Luminous Celestial Sapphire / Velvety Imperial Ruby)
-    const queenSilkMat = new THREE.MeshStandardMaterial({
-      color: isWhite ? 0x2664b0 : 0x9c1624,
-      emissive: isWhite ? 0x102f5e : 0x3b060d,
-      emissiveIntensity: 0.62,
-      roughness: 0.36,
-      metalness: 0.24,
-      side: THREE.DoubleSide,
-    });
-    const queenRibbonMat = new THREE.MeshStandardMaterial({
-      color: isWhite ? 0x9ad4ff : 0xff7052,
-      emissive: isWhite ? 0x3a88e0 : 0xc42814,
-      emissiveIntensity: 0.85,
-      roughness: 0.25,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.88,
-      side: THREE.DoubleSide,
-    });
+    // Clean, refined 7-Spire Royal Tiara Diadem fitted naturally onto her head (ZERO cluttered giant halo rings!)
+    const crown = new THREE.Group();
+    crown.add(new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.108, 0.065, 14), sh.inlay));
+    for (let i = 0; i < 7; i++) {
+      const a = (i * Math.PI * 2) / 7;
+      const h = i === 0 ? 0.19 : i % 2 === 0 ? 0.13 : 0.08;
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.020, h, 5), sh.inlay);
+      sp.position.set(Math.sin(a) * 0.11, 0.03 + h * 0.5, Math.cos(a) * 0.11);
+      crown.add(sp);
+    }
+    const crownGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), sh.gem);
+    crownGem.position.set(0, 0.11, 0.116);
+    crown.add(crownGem);
 
-    // Sculpted Pleated Goddess Flowing Gown Skirt (completely replaces bulky male greaves!)
-    queenGown = createGoddessGown(queenSilkMat, sh.inlay, 1.34);
-    queenGown.group.position.set(0, qBaseY + 1.36, 0.01);
-    body.add(queenGown.group);
-
-    // Delicate Sculpted Goddess Shoulder Drape & Twin Flowing Celestial Silk Ribbons!
-    const goddessCollar = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.036, 8, 22, Math.PI * 1.15), sh.inlay);
-    goddessCollar.position.set(0, qBaseY + 1.94, -0.10);
-    goddessCollar.rotation.set(-0.22, 0, -Math.PI * 0.075);
-    const chestJewel = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), sh.gem);
-    chestJewel.position.set(0, qBaseY + 1.84, 0.16);
-    body.add(goddessCollar, chestJewel);
-
-    for (const side of [-1, 1]) {
-      const rib = createFlowingRibbon(queenRibbonMat, side, 1.48);
-      rib.mesh.position.set(side * 0.30, qBaseY + 1.92, -0.06);
-      queenRibbons.push(rib);
-      body.add(rib.mesh);
+    if (paladin.bones.head) {
+      const hInv = getBoneInvScale(paladin.bones.head);
+      crown.scale.setScalar(hInv * 0.96);
+      crown.position.set(0, 0.17 * hInv, 0.01 * hInv);
+      paladin.bones.head.add(crown);
     }
 
-    // 4 Floating Gilded Arcane Swords arranged in a radiant royal fan behind the Queen!
-    const bladeAngles = [-0.72, -0.26, 0.26, 0.72];
-    const bladeHeights = [1.85, 2.28, 2.28, 1.85];
+    // Unified Stone-to-Silk Flowing Goddess Cape (carved marble/obsidian stone when idle; velvety royal silk when awakened!)
+    const queenSilkLivingMat = new THREE.MeshStandardMaterial({
+      color: isWhite ? 0x285ea8 : 0x8f1420,
+      emissive: isWhite ? 0x0c2448 : 0x30050a,
+      emissiveIntensity: 0.42,
+      roughness: 0.45,
+      metalness: 0.18,
+      side: THREE.DoubleSide,
+    });
+    flowingCape = createFlowingCape(sh.frozenCape, {
+      width: 0.66,
+      length: 1.72,
+      topFlare: 0.50,
+      bottomFlare: 1.32,
+      weight: 0.72,
+    });
+    flowingCape.mesh.position.set(0, qBaseY + 1.88, -0.15);
+    registerMesh(flowingCape.mesh, sh.frozenCape, queenSilkLivingMat, false, true);
+    body.add(flowingCape.mesh);
+
+    // 4 Sleek Floating Gilded Swords fanned gracefully behind her shoulders (for Telekinesis Blade Storm!)
+    const bladeAngles = [-0.62, -0.22, 0.22, 0.62];
+    const bladeHeights = [1.72, 2.08, 2.08, 1.72];
     for (let i = 0; i < 4; i++) {
       const fb = new THREE.Group();
-      const bMesh = normalizeStatic(pack.sword, 1.28);
+      const bMesh = normalizeStatic(pack.sword, 1.12);
       bMesh.traverse((c) => {
         if (!c.isMesh) return;
         c.material = sh.inlay;
         c.castShadow = false;
       });
-      const gemCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), sh.gem);
-      gemCore.position.y = 0.34;
-      fb.add(bMesh, gemCore);
-      const bx = Math.sin(bladeAngles[i]) * 0.78;
+      fb.add(bMesh);
+      const bx = Math.sin(bladeAngles[i]) * 0.66;
       const by = qBaseY + bladeHeights[i];
-      const bz = -0.34 - Math.abs(bladeAngles[i]) * 0.16;
+      const bz = -0.32 - Math.abs(bladeAngles[i]) * 0.12;
       fb.position.set(bx, by, bz);
-      fb.rotation.z = -bladeAngles[i] * 0.85;
+      fb.rotation.z = -bladeAngles[i] * 0.75;
       fb.userData = { basePos: fb.position.clone(), phase: i * 1.45, baseRotZ: fb.rotation.z };
       floatingBlades.push(fb);
       body.add(fb);
     }
 
-    // Graceful Goddess Moon-Diadem Crown + Celestial Sunburst Halo Arch!
-    const crown = new THREE.Group();
-    crown.add(new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.132, 0.085, 16), sh.inlay));
-    for (let i = 0; i < 9; i++) {
-      const a = (i * Math.PI * 2) / 9;
-      const h = i === 0 ? 0.28 : i % 2 === 0 ? 0.18 : 0.11;
-      const sp = new THREE.Mesh(new THREE.ConeGeometry(0.026, h, 5), sh.inlay);
-      sp.position.set(Math.sin(a) * 0.135, 0.04 + h * 0.5, Math.cos(a) * 0.135);
-      crown.add(sp);
-    }
-    const crownGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), sh.gem);
-    crownGem.position.set(0, 0.17, 0.148);
-    crown.add(crownGem);
-
-    const haloArc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.022, 8, 28, Math.PI * 1.15), sh.inlay);
-    haloArc.position.set(0, 0.10, -0.10);
-    haloArc.rotation.z = -Math.PI * 0.075;
-    crown.add(haloArc);
-    for (let i = 0; i < 7; i++) {
-      const a = -0.1 + (i / 6) * (Math.PI + 0.2);
-      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.22, 4), sh.inlay);
-      ray.position.set(Math.cos(a) * 0.50, 0.10 + Math.sin(a) * 0.50, -0.10);
-      ray.rotation.z = a - Math.PI / 2;
-      crown.add(ray);
-    }
-
-    if (paladin.bones.head) {
-      const hInv = getBoneInvScale(paladin.bones.head);
-      crown.scale.setScalar(hInv * 1.15);
-      crown.position.set(0, 0.18 * hInv, 0.01 * hInv);
-      paladin.bones.head.add(crown);
-
-      // Graceful sculpted flowing Goddess hair/celestial veil framing her face & shoulders (softens male head silhouette!)
-      const veilMat = new THREE.MeshStandardMaterial({
-        color: isWhite ? 0xf2e4c8 : 0x261d2b,
-        emissive: isWhite ? 0x302410 : 0x16091c,
-        emissiveIntensity: 0.35,
-        roughness: 0.42,
-        metalness: 0.18,
-      });
-      const hairGroup = new THREE.Group();
-      const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.21, 0.56, 12, 1, false, Math.PI * 0.42, Math.PI * 1.16), veilMat);
-      backHair.position.set(0, -0.16, -0.02);
-      const lockL = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.42, 7), veilMat);
-      lockL.position.set(-0.12, -0.16, 0.04);
-      lockL.rotation.z = -0.12;
-      const lockR = lockL.clone();
-      lockR.position.x = 0.12;
-      lockR.rotation.z = 0.12;
-      hairGroup.add(backHair, lockL, lockR);
-      hairGroup.scale.setScalar(hInv);
-      hairGroup.position.set(0, 0.04 * hInv, 0);
-      paladin.bones.head.add(hairGroup);
-    }
-
-    // Soft Billowing Silk Goddess Cape (tracks shoulders & flows dynamically with motion!)
-    flowingCape = createFlowingCape(queenSilkMat, {
-      width: 0.72,
-      length: 1.82,
-      topFlare: 0.54,
-      bottomFlare: 1.48,
-      weight: 0.68,
-    });
-    flowingCape.mesh.position.set(0, qBaseY + 1.92, -0.16);
-    body.add(flowingCape.mesh);
-
-    // Left hand holds Radiant Sovereign Arcane Orb with spinning double rings!
+    // Left hand holds compact glowing Arcane Crystal
     if (paladin.bones.leftHand) {
       const lInv = getBoneInvScale(paladin.bones.leftHand);
       const orbGroup = new THREE.Group();
-      const orbRingA = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.022, 6, 16), sh.inlay);
-      const orbRingB = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.018, 6, 16), sh.gem);
-      orbRingB.rotation.x = Math.PI / 2;
-      queenOrbRing = new THREE.Group();
-      queenOrbRing.add(orbRingA, orbRingB);
-      orbGroup.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 1), sh.gem), queenOrbRing);
+      const orbRing = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.016, 6, 16), sh.inlay);
+      queenOrbRing = orbRing;
+      orbGroup.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.10, 1), sh.gem), orbRing);
       orbGroup.scale.setScalar(lInv);
-      orbGroup.position.set(0, 0.12 * lInv, 0.08 * lInv);
+      orbGroup.position.set(0, 0.10 * lInv, 0.06 * lInv);
       paladin.bones.leftHand.add(orbGroup);
     }
 
-    // Right hand wields a Slender Celestial Star Scepter (distinct Goddess aesthetic; 4 Floating Swords do the lethal strikes!)
+    // Right hand wields Slender Celestial Star Scepter
     const scepter = new THREE.Group();
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.018, 1.85, 8), sh.inlay);
-    shaft.position.y = 0.72;
-    const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.024, 6, 18, Math.PI * 1.25), sh.inlay);
-    crescent.position.y = 1.66;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.015, 1.65, 8), sh.inlay);
+    shaft.position.y = 0.62;
+    const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.020, 6, 16, Math.PI * 1.25), sh.inlay);
+    crescent.position.y = 1.48;
     crescent.rotation.z = -Math.PI * 0.12;
-    const starCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.10, 0), sh.gem);
-    starCore.position.y = 1.68;
+    const starCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), sh.gem);
+    starCore.position.y = 1.50;
     scepter.add(shaft, crescent, starCore);
     weapon = scepter;
     if (paladin.bones.rightHand) {
@@ -1016,22 +920,26 @@ export function createPetrifiedWarrior(pack, type, color) {
       weapon.rotation.set(Math.PI * 0.45, 0, -0.08);
       paladin.bones.rightHand.add(weapon);
     }
-    height = 3.06;
+    height = 2.86;
   } else {
-    // 6. KING — IMPOSING SOVEREIGN EMPEROR (Broad Imperial Pauldrons + Full-Length Armored Long Robe + Fur-Trimmed Flowing Royal Mantle!)
-    const kingStep = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.74, 0.18, 12), sh.inlay);
+    // 6. KING — REAL 3D BEARDED SOVEREIGN MONARCH IN CHAINMAIL & LONG HERALDIC SURCOAT (ZERO fake sphere balls or cylinder skirt!)
+    const kingStep = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.72, 0.18, 12), sh.inlay);
     kingStep.position.y = plinthH + 0.09;
     kingStep.castShadow = true;
-    const kingGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.70, 0.032, 8, 28), sh.inlay);
+    const kingGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.030, 8, 28), sh.inlay);
     kingGlowRing.rotation.x = Math.PI / 2;
     kingGlowRing.position.y = plinthH + 0.17;
     body.add(kingStep, kingGlowRing);
 
     const kBaseY = plinthH + 0.18;
-    paladin = spawnPaladin(2.74, { showSword: false, showShield: false, showHelmet: true });
-    // Imposing, broad-shouldered Sovereign Emperor proportions!
-    paladin.char.scale.x *= 1.12;
-    paladin.char.scale.z *= 1.10;
+    // Real 3D Medieval Monarch (Knight_D_Pelegrini: bearded face, chainmail coif, long split heraldic surcoat & heavy sabatons!)
+    paladin = spawnCharacter(pack.kingGltf, pack.kingNativeH, 2.66, {
+      showSword: false,
+      showShield: false,
+      showHelmet: true,
+    });
+    paladin.char.scale.x *= 1.06;
+    paladin.char.scale.z *= 1.06;
     paladin.char.position.y = kBaseY;
     body.add(paladin.char);
 
@@ -1039,100 +947,32 @@ export function createPetrifiedWarrior(pack, type, color) {
     crownRef = crown;
     if (paladin.bones.head) {
       const hInv = getBoneInvScale(paladin.bones.head);
-      crown.scale.setScalar(hInv * 1.52);
-      crown.position.set(0, 0.22 * hInv, 0.01 * hInv);
+      crown.scale.setScalar(hInv * 1.16);
+      crown.position.set(0, 0.19 * hInv, 0.01 * hInv);
       paladin.bones.head.add(crown);
     }
 
-    // Massive Gilded Imperial Shoulder Pauldrons (mounted on arms/shoulders for monumental Emperor presence!)
-    for (const [side, bone] of [[-1, paladin.bones.leftArm], [1, paladin.bones.rightArm]]) {
-      if (!bone) continue;
-      const aInv = getBoneInvScale(bone);
-      const pauldron = new THREE.Group();
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), sh.inlay);
-      const ridge = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.032, 6, 16, Math.PI), sh.frozenProp);
-      ridge.rotation.y = Math.PI / 2;
-      const stud = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), sh.gem);
-      stud.position.set(0, 0.22, 0);
-      pauldron.add(dome, ridge, stud);
-      pauldron.scale.setScalar(aInv);
-      pauldron.position.set(0, 0.04 * aInv, 0);
-      pauldron.rotation.z = side * 0.45;
-      bone.add(pauldron);
-    }
-
-    // Rich Imperial Long Robe & Heavy Royal Mantle Materials
-    const kingRobeMat = new THREE.MeshStandardMaterial({
-      color: isWhite ? 0xcab078 : 0x5c1028,
-      emissive: isWhite ? 0x261c08 : 0x240410,
-      emissiveIntensity: 0.48,
-      roughness: 0.52,
-      metalness: 0.26,
+    // Unified Stone-to-Velvet Flowing Imperial Mantle (carved marble/obsidian stone when idle; heavy royal velvet when awakened!)
+    const kingMantleLivingMat = new THREE.MeshStandardMaterial({
+      color: isWhite ? 0x7b1a24 : 0x450d34,
+      emissive: isWhite ? 0x24060a : 0x1a0314,
+      emissiveIntensity: 0.42,
+      roughness: 0.54,
+      metalness: 0.18,
       side: THREE.DoubleSide,
     });
-    const kingMantleMat = new THREE.MeshStandardMaterial({
-      color: isWhite ? 0x7b1a24 : 0x3b0c2e,
-      emissive: isWhite ? 0x26060a : 0x1a0314,
-      emissiveIntensity: 0.52,
-      roughness: 0.56,
-      metalness: 0.20,
-      side: THREE.DoubleSide,
-    });
-
-    // Full-Length Armored Imperial Surcoat / Split Long Robe (Giáp Dài + Trường Bào Đế Vương!)
-    // Split cleanly down the center front so armored knees step through cleanly when kneeling on Checkmate!
-    kingRobeGroup = new THREE.Group();
-    kingRobeGroup.position.set(0, kBaseY + 1.44, 0);
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.14, 14), sh.inlay);
-    const beltBuckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), sh.gem);
-    beltBuckle.position.set(0, 0, 0.34);
-    kingRobeGroup.add(belt, beltBuckle);
-
-    // Side & Back Long Armored Robe Panels (sweep all the way down to his sabatons!)
-    const makeRobePanel = (arcStart, arcLen, rTop, rBot, h) => {
-      const geo = new THREE.CylinderGeometry(rTop, rBot, h, 14, 4, true, arcStart, arcLen);
-      const m = new THREE.Mesh(geo, kingRobeMat);
-      m.position.y = -h * 0.5 - 0.04;
-      m.castShadow = true;
-      m.receiveShadow = true;
-      return m;
-    };
-    // Back + Left + Right sweeping long robe (sleekly tailored inside the outer mantle so it NEVER pokes through!)
-    const robeMain = makeRobePanel(Math.PI * 0.18, Math.PI * 1.64, 0.27, 0.43, 1.30);
-    // Gold bottom hem trim matching the tailored long robe
-    const hemBorder = new THREE.Mesh(
-      new THREE.TorusGeometry(0.43, 0.024, 6, 22, Math.PI * 1.64),
-      sh.inlay
-    );
-    hemBorder.rotation.x = Math.PI / 2;
-    hemBorder.rotation.z = -Math.PI * 0.32;
-    hemBorder.position.y = -1.33;
-
-    // Sleek High Imperial Mantle Clasp & Chest Medallion (replaces bulky floating collar ring!)
-    const mantleArch = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.036, 8, 18, Math.PI * 1.1), sh.inlay);
-    mantleArch.position.set(0, 0.62, -0.10);
-    mantleArch.rotation.set(0.32, 0, -Math.PI * 0.05);
-    const chestCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), sh.gem);
-    chestCrest.position.set(0, 0.56, 0.29);
-    const claspL = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), sh.inlay);
-    claspL.position.set(-0.24, 0.60, 0.12);
-    const claspR = claspL.clone();
-    claspR.position.x = 0.24;
-    kingRobeGroup.add(robeMain, hemBorder, mantleArch, chestCrest, claspL, claspR);
-    body.add(kingRobeGroup);
-
-    // Heavy Flowing Imperial Royal Mantle (positioned cleanly behind robe so it drapes smoothly with ZERO clip!)
-    flowingCape = createFlowingCape(kingMantleMat, {
-      width: 0.96,
-      length: 2.02,
-      topFlare: 0.66,
-      bottomFlare: 1.48,
+    flowingCape = createFlowingCape(sh.frozenCape, {
+      width: 0.88,
+      length: 1.98,
+      topFlare: 0.62,
+      bottomFlare: 1.40,
       weight: 1.15,
     });
-    flowingCape.mesh.position.set(0, kBaseY + 2.06, -0.34);
+    flowingCape.mesh.position.set(0, kBaseY + 2.04, -0.24);
+    registerMesh(flowingCape.mesh, sh.frozenCape, kingMantleLivingMat, false, true);
     body.add(flowingCape.mesh);
 
-    weapon = normalizeStatic(pack.sword, 2.38);
+    weapon = normalizeStatic(pack.sword, 2.34);
     weapon.traverse((c) => {
       if (!c.isMesh) return;
       c.material = sh.inlay;
@@ -1146,7 +986,7 @@ export function createPetrifiedWarrior(pack, type, color) {
       weapon.rotation.set(Math.PI * 0.48, 0, -0.08);
       paladin.bones.rightHand.add(weapon);
     }
-    height = 3.52;
+    height = 3.36;
   }
 
   let currentPetrify = 1.0;
@@ -1275,14 +1115,9 @@ export function createPetrifiedWarrior(pack, type, color) {
         const dropY = 0.39 * paladin.scale;
         paladin.char.position.y = plinthH + 0.18 - k * dropY;
         paladin.char.position.z = -0.14 * k;
-        if (kingRobeGroup) {
-          kingRobeGroup.position.y = plinthH + 0.18 + 1.44 - k * (dropY * 0.95);
-          kingRobeGroup.position.z = -0.12 * k;
-          kingRobeGroup.rotation.x = 0.32 * k;
-        }
         if (flowingCape) {
-          flowingCape.mesh.position.y = plinthH + 0.18 + 2.06 - k * (dropY * 1.05);
-          flowingCape.mesh.position.z = -0.34 + k * 0.04;
+          flowingCape.mesh.position.y = plinthH + 0.18 + 2.04 - k * (dropY * 1.05);
+          flowingCape.mesh.position.z = -0.24 + k * 0.04;
           flowingCape.mesh.rotation.x = 0.28 * k;
         }
       }
@@ -1329,15 +1164,11 @@ export function createPetrifiedWarrior(pack, type, color) {
       }
     }
 
-    // Animate Queen's floating Arcane Swords, floor rune ring, gown pleats & flowing silk ribbons!
+    // Animate Queen's floating Arcane Swords, floor rune ring & orbiting hand ring!
     if (queenRuneRing) queenRuneRing.rotation.y += dt * 0.75;
     if (queenOrbRing) {
       queenOrbRing.rotation.y += dt * 2.2;
       queenOrbRing.rotation.x += dt * 1.4;
-    }
-    if (queenGown) queenGown.updateGown(idleTime, smoothSpeed);
-    if (queenRibbons.length > 0) {
-      for (const rib of queenRibbons) rib.updateRibbon(idleTime, smoothSpeed);
     }
     if (flowingCape) {
       const kDrop = type === 'k' ? kneelFrac * (0.39 * (paladin?.scale || 1.4)) : 0;
@@ -1380,7 +1211,7 @@ export function createPetrifiedWarrior(pack, type, color) {
   function resetPose() {
     body.position.set(0, 0, 0);
     body.rotation.set(0, 0, 0);
-    if (horse) { horse.position.set(0, plinthH, -0.04); horse.rotation.set(0, 0.54, 0); }
+    if (horse) { horse.position.set(0, plinthH, 0); horse.rotation.set(0, 0.34, 0); }
     if (cannon) { cannon.position.set(-0.14, plinthH, 0.08); cannon.rotation.set(0, 0, 0); }
     if (tower) { tower.position.set(0, plinthH, 0); tower.rotation.set(0, 0, 0); }
     if (ramGroup) { ramGroup.position.set(0, 0.38, 0.28); }
@@ -1394,11 +1225,11 @@ export function createPetrifiedWarrior(pack, type, color) {
     if (paladin) {
       if (type === 'r') paladin.char.position.set(0, plinthH + 1.50, -0.02);
       else if (type === 'b') paladin.char.position.set(0.36, plinthH, -0.26);
-      else if (type === 'n') paladin.char.position.set(0, 0.84, -0.02);
-      else if (type === 'q') paladin.char.position.set(0, plinthH + 0.16, 0);
+      else if (type === 'n') paladin.char.position.set(0, 0.54, 0.02);
+      else if (type === 'q') paladin.char.position.set(0, plinthH + 0.14, 0);
       else if (type === 'k') paladin.char.position.set(0, plinthH + 0.18, 0);
       else paladin.char.position.set(0, plinthH, 0);
-      paladin.char.rotation.set(type === 'n' ? 0.08 : 0, 0, 0);
+      paladin.char.rotation.set(type === 'n' ? 0.04 : 0, 0, 0);
     }
     if (weapon && type === 'k' && paladin?.bones.rightHand && weapon.parent !== paladin.bones.rightHand) {
       const bInv = getBoneInvScale(paladin.bones.rightHand);
@@ -1411,15 +1242,11 @@ export function createPetrifiedWarrior(pack, type, color) {
     freezeStatuePose();
     kneelFrac = 0;
     if (crownRef) crownRef.rotation.set(0, 0, 0);
-    if (kingRobeGroup) {
-      kingRobeGroup.position.set(0, plinthH + 0.18 + 1.44, 0);
-      kingRobeGroup.rotation.set(0, 0, 0);
-    }
     if (flowingCape) {
       if (type === 'k') {
-        flowingCape.mesh.position.set(0, plinthH + 0.18 + 2.06, -0.34);
+        flowingCape.mesh.position.set(0, plinthH + 0.18 + 2.04, -0.24);
       } else {
-        flowingCape.mesh.position.set(0, plinthH + 0.16 + 1.92, -0.16);
+        flowingCape.mesh.position.set(0, plinthH + 0.14 + 1.88, -0.15);
       }
       flowingCape.mesh.rotation.set(0, 0, 0);
     }
@@ -1428,6 +1255,32 @@ export function createPetrifiedWarrior(pack, type, color) {
     smoothLiftY = 0;
     setPetrifyImmediate(1.0);
     setGhostFade(false);
+  }
+
+  // Releases all unit-owned GPU buffers, living shaders, and AnimationMixer cache (ZERO VRAM leak across rematches!)
+  function dispose() {
+    if (paladin?.mixer) {
+      paladin.mixer.stopAllAction();
+      paladin.mixer.uncacheRoot(paladin.char);
+    }
+    if (sharedUnitLivingMat) {
+      sharedUnitLivingMat.dispose();
+      sharedUnitLivingMat = null;
+    }
+    for (const e of meshEntries) {
+      if (e.livingMat && !pack.sharedMats.has(e.livingMat)) e.livingMat.dispose();
+      if (e.livingSourceMat && e.isCape && !pack.sharedMats.has(e.livingSourceMat)) e.livingSourceMat.dispose();
+    }
+    root.traverse((c) => {
+      if (!c.isMesh) return;
+      if (c.geometry && !pack.sharedGeos.has(c.geometry)) {
+        c.geometry.dispose();
+      }
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      for (const m of mats) {
+        if (m && !pack.sharedMats.has(m)) m.dispose();
+      }
+    });
   }
 
   const warrior = {
@@ -1461,6 +1314,7 @@ export function createPetrifiedWarrior(pack, type, color) {
     setGhostFade,
     update,
     resetPose,
+    dispose,
   };
 
   root.rotation.y = warrior.baseYaw;

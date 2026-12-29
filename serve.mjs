@@ -36,6 +36,18 @@ const MIME = {
 
 const rooms = new Map();
 const ROOM_TTL_MS = 1000 * 60 * 60 * 6;
+const EMPTY_ROOM_TTL_MS = 1000 * 60 * 15;
+const MAX_ACTIVE_ROOMS = 200;
+const CREATE_LIMIT_PER_MIN = 8;
+const createRateByIp = new Map();
+
+function getClientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
 
 function genCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -122,9 +134,17 @@ function broadcast(room, event, payload) {
 function cleanupRooms() {
   const now = Date.now();
   for (const [code, room] of rooms.entries()) {
-    if (now - room.updatedAt > ROOM_TTL_MS && room.clients.size === 0) {
-      rooms.delete(code);
+    if (room.clients.size === 0) {
+      const ttl = room.history.length === 0 ? EMPTY_ROOM_TTL_MS : ROOM_TTL_MS;
+      if (now - room.updatedAt > ttl) {
+        rooms.delete(code);
+      }
     }
+  }
+  for (const [ip, hits] of createRateByIp.entries()) {
+    const recent = hits.filter((t) => now - t < 60_000);
+    if (recent.length === 0) createRateByIp.delete(ip);
+    else createRateByIp.set(ip, recent);
   }
 }
 setInterval(cleanupRooms, 60_000).unref();
@@ -270,8 +290,31 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { rooms: list.slice(0, 20) });
     }
 
-    // API: create room
+    // API: create room (protected against spam/OOM on public cloud hosts)
     if (pathname === '/api/room' && req.method === 'POST') {
+      cleanupRooms();
+      const now = Date.now();
+      const ip = getClientIp(req);
+      const hits = (createRateByIp.get(ip) || []).filter((t) => now - t < 60_000);
+      if (hits.length >= CREATE_LIMIT_PER_MIN) {
+        return sendJson(res, 429, { error: 'Tạo phòng quá nhanh — vui lòng đợi ít giây rồi thử lại.' });
+      }
+      if (rooms.size >= MAX_ACTIVE_ROOMS) {
+        // Evict oldest room with 0 connected clients if available
+        let oldestCode = null;
+        let oldestTime = Infinity;
+        for (const [c, rm] of rooms.entries()) {
+          if (rm.clients.size === 0 && rm.updatedAt < oldestTime) {
+            oldestTime = rm.updatedAt;
+            oldestCode = c;
+          }
+        }
+        if (oldestCode) rooms.delete(oldestCode);
+        else return sendJson(res, 503, { error: 'Sảnh phòng đang đầy — vui lòng thử lại sau ít phút.' });
+      }
+      hits.push(now);
+      createRateByIp.set(ip, hits);
+
       const body = await readJsonBody(req);
       let code = genCode();
       while (rooms.has(code)) code = genCode();

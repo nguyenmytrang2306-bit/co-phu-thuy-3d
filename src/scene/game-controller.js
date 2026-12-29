@@ -6,7 +6,7 @@ import { createMaterialLibrary } from './materials.js';
 import { loadWarriorAssetPack, createPetrifiedWarrior } from './petrified-warriors.js';
 import { buildGothicChamber, squareToWorld } from './chamber.js';
 import { EffectsEngine } from './effects.js';
-import { chooseBestMove } from '../engine/chess-ai.js';
+import { chooseBestMove, chooseBestMoveAsync } from '../engine/chess-ai.js';
 
 function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -169,6 +169,7 @@ export class WizardChessController {
     if (!this.warriorPack) return;
     for (const st of this.statues.values()) {
       this.pieceGroup.remove(st.root);
+      if (st.dispose) st.dispose();
     }
     this.statues.clear();
     this.effects.clearAll();
@@ -493,10 +494,11 @@ export class WizardChessController {
     return true;
   }
 
-  showAiHint() {
+  async showAiHint() {
     if (!this.canHumanInteract()) return null;
-    const best = chooseBestMove(this.chess.fen(), 3);
-    if (!best) return null;
+    const expectedFen = this.chess.fen();
+    const best = await chooseBestMoveAsync(expectedFen, 3);
+    if (!best || !this.canHumanInteract() || this.chess.fen() !== expectedFen) return null;
     this.chamber.setHintMove(best.from, best.to);
     this.sound.playSelectClick();
     if (this.cb.onToast) {
@@ -791,12 +793,15 @@ export class WizardChessController {
           if (!a.shattered && victim) {
             a.shattered = true;
             const vPos = victim.root.position.clone();
+            const vColor = victim.color;
+            const vHeight = victim.height || 2.3;
             this.pieceGroup.remove(victim.root);
+            if (victim.dispose) victim.dispose();
             this.statues.delete(a.victimSquare);
 
             this.hitStopTimer = 0.14;
             this.addCameraShake(0.72, 0.55);
-            this.effects.shatterStatue(vPos, victim.color, a.dir, victim.height || 2.3);
+            this.effects.shatterStatue(vPos, vColor, a.dir, vHeight);
             this.sound.playShatterBurst(1.3);
             a.cannonHit = true;
           }
@@ -812,9 +817,12 @@ export class WizardChessController {
         if (!a.shattered && victim) {
           a.shattered = true;
           const vPos = victim.root.position.clone();
+          const vColor = victim.color;
+          const vHeight = victim.height || 2.3;
           this.pieceGroup.remove(victim.root);
+          if (victim.dispose) victim.dispose();
           this.statues.delete(a.victimSquare);
-          this.effects.shatterStatue(vPos, victim.color, a.dir, victim.height || 2.3);
+          this.effects.shatterStatue(vPos, vColor, a.dir, vHeight);
           this.sound.playShatterBurst(1.2);
         }
         a.cannonHit = true;
@@ -1158,7 +1166,10 @@ export class WizardChessController {
       if (p >= shatterThreshold && !a.shattered && victim) {
         a.shattered = true;
         const vPos = victim.root.position.clone();
+        const vColor = victim.color;
+        const vHeight = victim.height || 2.3;
         this.pieceGroup.remove(victim.root);
+        if (victim.dispose) victim.dispose();
         this.statues.delete(a.victimSquare);
 
         this.hitStopTimer = 0.15;
@@ -1172,7 +1183,7 @@ export class WizardChessController {
         } else if (attacker.type === 'q') {
           this.effects.spawnShockwave(a.endPos, attacker.color === 'w' ? 0xffe69c : 0xff4828, 4.0);
         }
-        this.effects.shatterStatue(vPos, victim.color, a.dir, victim.height || 2.3);
+        this.effects.shatterStatue(vPos, vColor, a.dir, vHeight);
         this.sound.playShatterBurst(attacker.type === 'r' ? 1.38 : 1.25);
       }
 
@@ -1209,7 +1220,7 @@ export class WizardChessController {
       attacker.root.rotation.y = lerpAngle(attacker.root.rotation.y, attacker.baseYaw, e);
       if (j.horse) {
         j.horse.rotation.x *= 1 - e;
-        j.horse.rotation.y = THREE.MathUtils.lerp(j.horse.rotation.y, 0.54, e);
+        j.horse.rotation.y = THREE.MathUtils.lerp(j.horse.rotation.y, 0.34, e);
       }
       if (j.ramGroup) {
         j.ramGroup.position.z = THREE.MathUtils.lerp(j.ramGroup.position.z, 0.28, e);
@@ -1241,6 +1252,7 @@ export class WizardChessController {
 
         if (a.move.promotion) {
           this.pieceGroup.remove(attacker.root);
+          if (attacker.dispose) attacker.dispose();
           const promoted = createPetrifiedWarrior(this.warriorPack, a.move.promotion, a.move.color);
           promoted.root.position.copy(a.endPos);
           promoted.square = a.move.to;
@@ -1483,13 +1495,16 @@ export class WizardChessController {
 
     const level = turn === 'w' ? this.aiLevelWhite : this.aiLevelBlack;
     const delay = this.mode === 'aivsai' ? this.aiSpeedMs : 380;
-    this.aiTimer = setTimeout(() => {
-      if (this.isAnimating || this.chess.isGameOver()) return;
+    const expectedFen = this.chess.fen();
+    this.aiTimer = setTimeout(async () => {
+      if (this.isAnimating || this.chess.isGameOver() || this.flaggedWinner) return;
       if (this.mode === 'aivsai' && this.aiPaused) return;
-      const best = chooseBestMove(this.chess.fen(), level);
-      if (best) {
-        this.executeMove({ from: best.from, to: best.to, promotion: best.promotion });
-      }
+      if (this.chess.fen() !== expectedFen) return;
+      const best = await chooseBestMoveAsync(expectedFen, level);
+      if (!best || this.isAnimating || this.chess.isGameOver() || this.flaggedWinner) return;
+      if (this.mode === 'aivsai' && this.aiPaused) return;
+      if (this.chess.fen() !== expectedFen) return;
+      this.executeMove({ from: best.from, to: best.to, promotion: best.promotion });
     }, delay);
   }
 
@@ -1499,9 +1514,11 @@ export class WizardChessController {
   }
 
   undoMove() {
-    if (this.isAnimating || this.mode === 'lan') return false;
+    if (this.isAnimating || this.mode === 'lan' || this.mode === 'aivsai') return false;
     clearTimeout(this.aiTimer);
-    const steps = this.mode === 'ai' && this.chess.history().length >= 2 ? 2 : 1;
+    const histLen = this.chess.history().length;
+    if (histLen === 0 && !this.flaggedWinner) return false;
+    const steps = this.mode === 'ai' && histLen >= 2 ? 2 : 1;
     for (let i = 0; i < steps; i++) {
       const popped = this.chess.undo();
       if (!popped) break;
@@ -1511,8 +1528,15 @@ export class WizardChessController {
         else this.capturedByBlack.pop();
       }
     }
+    this.flaggedWinner = null;
+    this.checkmateTriggered = false;
+    this.victoryFinale = null;
+    if (this.cb.onCombatActive) this.cb.onCombatActive(false);
     this._clearSelection();
-    this.chamber.setLastMove(null, null);
+    this.chamber.setHintMove(null, null);
+    const remaining = this.chess.history({ verbose: true });
+    const prev = remaining[remaining.length - 1];
+    this.chamber.setLastMove(prev ? prev.from : null, prev ? prev.to : null);
     this.syncStatuesFromChess();
     this._notifyState();
     return true;

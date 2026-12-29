@@ -633,6 +633,18 @@ export class EffectsEngine {
     this.spawnArcaneCircle(pos, colorHex, 1.85, 0.65);
   }
 
+  _disposeTree(obj) {
+    if (!obj) return;
+    const mats = new Set();
+    obj.traverse((c) => {
+      if (!c.isMesh) return;
+      if (c.geometry) c.geometry.dispose();
+      if (Array.isArray(c.material)) c.material.forEach((m) => m && mats.add(m));
+      else if (c.material) mats.add(c.material);
+    });
+    for (const m of mats) m.dispose();
+  }
+
   clearAll() {
     for (const s of this.shards) this.group.remove(s.mesh);
     this.shards.length = 0;
@@ -660,6 +672,7 @@ export class EffectsEngine {
     this.scorchDecals.length = 0;
     for (const pr of this.projectiles) {
       this.group.remove(pr.mesh);
+      this._disposeTree(pr.mesh);
     }
     this.projectiles.length = 0;
     for (const sa of this.slashArcs) {
@@ -676,6 +689,7 @@ export class EffectsEngine {
     this.beams.length = 0;
     for (const lb of this.lightningBolts) {
       this.group.remove(lb.group);
+      this._disposeTree(lb.group);
     }
     this.lightningBolts.length = 0;
     for (const fw of this.fallingWeapons) {
@@ -684,11 +698,12 @@ export class EffectsEngine {
     this.fallingWeapons.length = 0;
     for (const fb of this.flyingBlades) {
       this.group.remove(fb.mesh);
+      this._disposeTree(fb.mesh);
     }
     this.flyingBlades.length = 0;
     for (const ac of this.arcaneCircles) {
       this.group.remove(ac.group);
-      ac.mat.dispose();
+      this._disposeTree(ac.group);
     }
     this.arcaneCircles.length = 0;
     this.impactFlashIntensity = 0;
@@ -835,6 +850,7 @@ export class EffectsEngine {
       if (t >= 1) {
         const cb = pr.onHit;
         this.group.remove(pr.mesh);
+        this._disposeTree(pr.mesh);
         this.projectiles.splice(i, 1);
         if (cb) cb();
       }
@@ -883,8 +899,7 @@ export class EffectsEngine {
       lb.age += dt;
       if (lb.age >= lb.maxAge) {
         this.group.remove(lb.group);
-        lb.coreMat.dispose();
-        lb.glowMat.dispose();
+        this._disposeTree(lb.group);
         this.lightningBolts.splice(i, 1);
         continue;
       }
@@ -915,6 +930,7 @@ export class EffectsEngine {
           if (fb.onHit) fb.onHit();
         }
         this.group.remove(fb.mesh);
+        this._disposeTree(fb.mesh);
         this.flyingBlades.splice(i, 1);
       }
     }
@@ -925,7 +941,7 @@ export class EffectsEngine {
       ac.age += dt;
       if (ac.age >= ac.maxAge) {
         this.group.remove(ac.group);
-        ac.mat.dispose();
+        this._disposeTree(ac.group);
         this.arcaneCircles.splice(i, 1);
         continue;
       }
