@@ -10,10 +10,13 @@ function safeGain(v, fallback = 0.001) {
 }
 
 const OST_TRACKS = {
-  dark_descent: { label: 'Dark Descent — Hầm Mộ Huyền Bí', url: '/assets/audio/ost_dark_descent.mp3' },
+  fairytale_waltz: { label: 'Fairytale Waltz — Điệu Valse Phù Thủy', url: '/assets/audio/ost_fairytale_waltz.mp3' },
+  mystery_waltz: { label: 'Ancient Mystery Waltz — Vũ Điệu Bí Ẩn', url: '/assets/audio/ost_mystery_waltz.mp3' },
+  midnight_tale: { label: 'Midnight Tale — Truyện Cổ Nửa Đêm', url: '/assets/audio/ost_midnight_tale.mp3' },
   arcana: { label: 'The Fall of Arcana — Phép Thuật Hào Hùng', url: '/assets/audio/ost_arcana.mp3' },
   colossus: { label: 'Blackmoor Colossus — Đại Chiến Hợp Xướng', url: '/assets/audio/ost_colossus.mp3' },
 };
+const PLAYLIST_KEYS = Object.keys(OST_TRACKS);
 
 const SAMPLE_URLS = {
   ambience: '/assets/audio/ambience_forge.ogg',
@@ -60,10 +63,11 @@ export class SoundEngine {
     this.musicVolume = 0.56;
     this.sfxVolume = 0.90;
 
-    this.ostSource = null;
+    this.ostAudioEl = null;
+    this.ostMediaNode = null;
     this.ambienceSource = null;
-    this.currentTrackKey = 'dark_descent';
-    this.ostBuffers = new Map();
+    this.currentTrackKey = 'fairytale_waltz';
+    this.onTrackChange = null;
 
     this.customAudioEl = null;
     this.customSourceNode = null;
@@ -141,17 +145,16 @@ export class SoundEngine {
     if (this.loadingPromise) return this.loadingPromise;
     this.loadingPromise = (async () => {
       if (!this.ctx) return;
-    await Promise.all([
-      ...Object.entries(SAMPLE_URLS).map(async ([key, url]) => {
+    await Promise.all(
+      Object.entries(SAMPLE_URLS).map(async ([key, url]) => {
         try {
           const res = await fetch(url);
           if (!res.ok) return;
           const decoded = await this.ctx.decodeAudioData(await res.arrayBuffer());
           this.buffers.set(key, decoded);
         } catch {}
-      }),
-      this._loadOstTrack(this.currentTrackKey),
-    ]);
+      })
+    );
     this.samplesLoaded = true;
     if (this.ctx.state === 'running') {
       this._ensureLoopsRunning();
@@ -160,40 +163,54 @@ export class SoundEngine {
     return this.loadingPromise;
   }
 
-  async _loadOstTrack(trackKey) {
-    const info = OST_TRACKS[trackKey] || OST_TRACKS.dark_descent;
-    if (!this.ctx || this.ostBuffers.has(trackKey)) return this.ostBuffers.get(trackKey);
+  _ensureOstElement() {
+    if (!this.ctx || this.ostAudioEl) return this.ostAudioEl;
+    const el = new Audio();
+    el.crossOrigin = 'anonymous';
+    el.preload = 'auto';
+    el.loop = false;
+    el.addEventListener('ended', () => {
+      if (this.musicEnabled && !this.usingCustomOst) {
+        this.nextTrack();
+      }
+    });
+    this.ostAudioEl = el;
     try {
-      const res = await fetch(info.url);
-      if (!res.ok) return null;
-      const decoded = await this.ctx.decodeAudioData(await res.arrayBuffer());
-      this.ostBuffers.set(trackKey, decoded);
-      this.buffers.set('ost_' + trackKey, decoded);
-      return decoded;
-    } catch {
-      return null;
-    }
+      this.ostMediaNode = this.ctx.createMediaElementSource(el);
+      this.ostMediaNode.connect(this.musicGain);
+    } catch {}
+    return el;
+  }
+
+  getCurrentTrackInfo() {
+    const info = OST_TRACKS[this.currentTrackKey] || OST_TRACKS[PLAYLIST_KEYS[0]];
+    return { key: this.currentTrackKey, label: info.label, url: info.url };
   }
 
   async selectTrack(trackKey) {
-    if (!OST_TRACKS[trackKey]) return;
+    if (!OST_TRACKS[trackKey]) return null;
     this.currentTrackKey = trackKey;
     this.usingCustomOst = false;
     if (this.customAudioEl) this.customAudioEl.pause();
     await this.unlock();
-    const buf = await this._loadOstTrack(trackKey);
-    if (this.ostSource) {
-      try { this.ostSource.stop(); } catch {}
-      this.ostSource = null;
+
+    const info = OST_TRACKS[trackKey];
+    const el = this._ensureOstElement();
+    if (el) {
+      el.src = info.url;
+      el.currentTime = 0;
+      if (this.musicEnabled) {
+        el.play().catch(() => {});
+      }
     }
-    if (buf && this.musicEnabled) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      src.connect(this.musicGain);
-      src.start(0);
-      this.ostSource = src;
-    }
+    if (this.onTrackChange) this.onTrackChange({ key: trackKey, label: info.label });
+    return { key: trackKey, label: info.label };
+  }
+
+  async nextTrack() {
+    const idx = PLAYLIST_KEYS.indexOf(this.currentTrackKey);
+    const nextKey = PLAYLIST_KEYS[(idx + 1) % PLAYLIST_KEYS.length];
+    return this.selectTrack(nextKey);
   }
 
   async unlock() {
@@ -209,16 +226,17 @@ export class SoundEngine {
 
   _ensureLoopsRunning() {
     if (!this.ctx) return;
-    // 1. Real Symphonic Dark Fantasy Soundtrack (unless custom MP3 loaded)
-    if (this.musicEnabled && !this.usingCustomOst && !this.ostSource) {
-      const buf = this.ostBuffers.get(this.currentTrackKey);
-      if (buf) {
-        const src = this.ctx.createBufferSource();
-        src.buffer = buf;
-        src.loop = true;
-        src.connect(this.musicGain);
-        src.start(0);
-        this.ostSource = src;
+    // 1. Streaming Hogwarts Symphonic Auto-Playlist (plays instantly, auto-cycles all 5 tracks!)
+    if (this.musicEnabled && !this.usingCustomOst) {
+      const el = this._ensureOstElement();
+      const info = OST_TRACKS[this.currentTrackKey] || OST_TRACKS[PLAYLIST_KEYS[0]];
+      if (el) {
+        if (!el.src || !el.src.endsWith(info.url)) {
+          el.src = info.url;
+        }
+        if (el.paused) {
+          el.play().catch(() => {});
+        }
       }
     }
     if (this.musicEnabled && this.usingCustomOst && this.customAudioEl) {
@@ -337,6 +355,9 @@ export class SoundEngine {
     if (this.usingCustomOst && this.customAudioEl) {
       if (this.musicEnabled) this.customAudioEl.play().catch(() => {});
       else this.customAudioEl.pause();
+    } else if (this.ostAudioEl) {
+      if (this.musicEnabled) this._ensureLoopsRunning();
+      else this.ostAudioEl.pause();
     } else if (this.musicEnabled) {
       this._ensureLoopsRunning();
     }
@@ -372,9 +393,8 @@ export class SoundEngine {
     this.customUrl = URL.createObjectURL(file);
     this.customTrackName = file.name;
 
-    if (this.ostSource) {
-      try { this.ostSource.stop(); } catch {}
-      this.ostSource = null;
+    if (this.ostAudioEl) {
+      this.ostAudioEl.pause();
     }
     if (!this.customAudioEl) {
       const el = new Audio();

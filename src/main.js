@@ -535,10 +535,26 @@ $('btn-close-audio').addEventListener('click', () => {
   $('audio-drawer').classList.add('hidden');
 });
 
+sound.onTrackChange = ({ key, label }) => {
+  const sel = $('select-ost-track');
+  if (sel && sel.value !== key) sel.value = key;
+  const nameEl = $('ost-current-name');
+  if (nameEl) nameEl.textContent = `Đang phát: ${label}`;
+};
+
+$('btn-next-track')?.addEventListener('click', async () => {
+  const info = await sound.nextTrack();
+  if (info) {
+    $('chk-music').checked = true;
+    $('btn-clear-ost').classList.add('hidden');
+    showToast(`🎵 Đổi nhạc: ${info.label}`);
+  }
+});
+
 $('select-ost-track')?.addEventListener('change', async (e) => {
   const key = e.target.value;
   await sound.selectTrack(key);
-  $('ost-current-name').textContent = e.target.options[e.target.selectedIndex].text;
+  $('ost-current-name').textContent = `Đang phát: ${e.target.options[e.target.selectedIndex].text}`;
   $('btn-clear-ost').classList.add('hidden');
   $('chk-music').checked = true;
 });
@@ -570,7 +586,8 @@ $('input-custom-ost').addEventListener('change', async (e) => {
 
 $('btn-clear-ost').addEventListener('click', () => {
   sound.clearCustomTrack();
-  $('ost-current-name').textContent = 'Đang dùng nhạc Phù Thủy tổng hợp';
+  const cur = sound.getCurrentTrackInfo();
+  $('ost-current-name').textContent = `Đang phát: ${cur.label}`;
   $('btn-clear-ost').classList.add('hidden');
   $('input-custom-ost').value = '';
 });
@@ -631,6 +648,7 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'o') $('btn-overview').click();
   else if (k === 'c') $('btn-cinematic').click();
   else if (k === 'h') $('btn-hint')?.click();
+  else if (k === 'n') $('btn-next-track')?.click();
   else if (k === 'm') {
     const chk = $('chk-music');
     chk.checked = !chk.checked;

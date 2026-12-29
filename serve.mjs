@@ -462,24 +462,52 @@ const server = http.createServer(async (req, res) => {
       return res.end('Not Found');
     }
     const ext = path.extname(filePath).toLowerCase();
+    const stat = fs.statSync(filePath);
     const compressible = new Set(['.html', '.css', '.js', '.mjs', '.json', '.gltf', '.bin', '.svg']);
     const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
     const isStaticAsset = pathname.startsWith('/assets/') || pathname.startsWith('/vendor/');
+    const cacheControl = ext === '.html'
+      ? 'no-store'
+      : isStaticAsset
+        ? 'public, max-age=604800'
+        : 'public, max-age=300';
+
+    // Support HTTP Range (206) streaming for audio/media files so OST starts playing instantaneously!
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && !compressible.has(ext)) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(stat.size - 1, parseInt(m[2], 10)) : stat.size - 1;
+        if (start <= end && start < stat.size) {
+          res.writeHead(206, {
+            'Content-Type': MIME[ext] || 'application/octet-stream',
+            'Cache-Control': cacheControl,
+            'Accept-Ranges': 'bytes',
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Content-Length': end - start + 1,
+          });
+          if (req.method === 'HEAD') return res.end();
+          return fs.createReadStream(filePath, { start, end }).pipe(res);
+        }
+      }
+    }
+
     const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html'
-        ? 'no-store'
-        : isStaticAsset
-          ? 'public, max-age=604800'
-          : 'public, max-age=300',
+      'Cache-Control': cacheControl,
+      'Accept-Ranges': 'bytes',
     };
     if (acceptsGzip && compressible.has(ext)) {
       headers['Content-Encoding'] = 'gzip';
       headers['Vary'] = 'Accept-Encoding';
       res.writeHead(200, headers);
+      if (req.method === 'HEAD') return res.end();
       fs.createReadStream(filePath).pipe(zlib.createGzip({ level: 6 })).pipe(res);
     } else {
+      headers['Content-Length'] = stat.size;
       res.writeHead(200, headers);
+      if (req.method === 'HEAD') return res.end();
       fs.createReadStream(filePath).pipe(res);
     }
   } catch (err) {
