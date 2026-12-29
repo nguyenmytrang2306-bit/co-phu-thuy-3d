@@ -1,0 +1,9 @@
+node_modules/
+tools/
+tests/
+.git/
+*.bat
+*.log
+share-online.mjs
+preview.html
+assets/models/gothic_statue/

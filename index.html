@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cờ Phù Thủy 3D — Wizard's Chess</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/",
+        "chess.js": "/vendor/chess.js/dist/esm/chess.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene-canvas"></canvas>
+
+  <!-- Cinematic 2.35:1 Combat Letterbox & Vignette Overlay -->
+  <div id="cinema-bars" class="cinema-bars" aria-hidden="true">
+    <div class="letterbox-top"></div>
+    <div class="letterbox-bottom"></div>
+    <div class="combat-vignette"></div>
+  </div>
+
+  <!-- Cinematic CHECK Callout Overlay -->
+  <div id="check-callout" class="check-callout hidden">
+    <span>✦ CHIẾU TƯỚNG ✦</span>
+  </div>
+
+  <!-- ================= MAIN MENU OVERLAY ================= -->
+  <div id="menu-overlay" class="overlay-backdrop">
+    <div class="gothic-card menu-card">
+      <div class="crest-line">✦ HOGWARTS UNDERGROUND CHAMBER ✦</div>
+      <h1 class="title-main">CỜ PHÙ THỦY 3D</h1>
+      <p class="subtitle">Tượng Chiến Binh Đá Cổ • Chiến Đấu Điện Ảnh</p>
+
+      <!-- Live 3D Asset Loading Progress Bar -->
+      <div id="asset-loader" class="asset-loader">
+        <div class="loader-text" id="loader-text">Đang triệu hồi đội quân đá... 0%</div>
+        <div class="loader-track"><div class="loader-fill" id="loader-fill"></div></div>
+      </div>
+
+      <div class="mode-tabs" role="tablist">
+        <button class="tab-btn active" data-mode="ai">Đấu Máy AI</button>
+        <button class="tab-btn" data-mode="local">2 Người Offline</button>
+        <button class="tab-btn" data-mode="lan">Chơi Online / LAN</button>
+        <button class="tab-btn" data-mode="aivsai">AI vs AI</button>
+      </div>
+
+      <!-- Tab: AI -->
+      <div class="tab-panel active" id="panel-ai">
+        <div class="form-row">
+          <label>Chọn phe chiến binh</label>
+          <div class="seg-group" id="ai-color-group">
+            <button class="seg-btn active" data-val="w">Trắng (Đá Ngà)</button>
+            <button class="seg-btn" data-val="b">Đen (Đá Bazan)</button>
+            <button class="seg-btn" data-val="random">Ngẫu Nhiên</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Độ khó AI</label>
+          <div class="seg-group" id="ai-level-group">
+            <button class="seg-btn" data-val="1">Tập Sự</button>
+            <button class="seg-btn active" data-val="2">Học Viên</button>
+            <button class="seg-btn" data-val="3">Đại Pháp Sư</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Đồng hồ thời gian</label>
+          <div class="seg-group" id="ai-clock-group">
+            <button class="seg-btn active" data-val="0">Không giới hạn</button>
+            <button class="seg-btn" data-val="600">10 Phút</button>
+            <button class="seg-btn" data-val="300">5 Phút</button>
+          </div>
+        </div>
+        <button id="btn-start-ai" class="btn-primary">Bắt Đầu Trận Chiến</button>
+      </div>
+
+      <!-- Tab: 2P Offline -->
+      <div class="tab-panel" id="panel-local">
+        <p class="panel-note">
+          Hai người đấu trên cùng máy. Camera <strong>không tự xoay theo lượt</strong> để giữ góc quan sát ổn định — dùng nút <strong>Xoay Góc</strong> (hoặc phím <code>V</code>) bất kỳ lúc nào.
+        </p>
+        <div class="form-row">
+          <label>Đồng hồ thời gian</label>
+          <div class="seg-group" id="local-clock-group">
+            <button class="seg-btn active" data-val="0">Không giới hạn</button>
+            <button class="seg-btn" data-val="600">10 Phút</button>
+            <button class="seg-btn" data-val="300">5 Phút</button>
+          </div>
+        </div>
+        <button id="btn-start-local" class="btn-primary">Vào Bàn Cờ 2 Người</button>
+      </div>
+
+      <!-- Tab: Radmin VPN / LAN -->
+      <div class="tab-panel" id="panel-lan">
+        <div class="lan-net-box" id="lan-net-info">Đang dò địa chỉ Radmin VPN / LAN...</div>
+        <div class="lan-split">
+          <div class="lan-col">
+            <h3>Tạo Phòng Mới</h3>
+            <input id="lan-host-name" type="text" maxlength="24" placeholder="Tên của bạn" value="Phù Thủy Đỏ" />
+            <div class="seg-group compact" id="lan-color-group">
+              <button class="seg-btn active" data-val="w">Trắng</button>
+              <button class="seg-btn" data-val="b">Đen</button>
+              <button class="seg-btn" data-val="random">Ngẫu nhiên</button>
+            </div>
+            <button id="btn-lan-create" class="btn-primary">Tạo Phòng</button>
+          </div>
+          <div class="lan-col">
+            <h3>Vào Phòng Bạn Bè</h3>
+            <input id="lan-guest-name" type="text" maxlength="24" placeholder="Tên của bạn" value="Phù Thủy Bạc" />
+            <input id="lan-room-code" type="text" maxlength="8" placeholder="Nhập mã phòng (VD: A7K9P2)" />
+            <button id="btn-lan-join" class="btn-secondary">Vào Phòng</button>
+          </div>
+        </div>
+
+        <!-- Live Rooms Lobby: Watch ongoing matches or join open rooms in 1 click -->
+        <div class="live-rooms-box" id="live-rooms-box">
+          <div class="live-rooms-head">
+            <span>📺 Sảnh Trận Đấu Trực Tiếp</span>
+            <button id="btn-refresh-rooms" class="btn-mini" type="button">🔄 Làm mới</button>
+          </div>
+          <div id="live-rooms-list" class="live-rooms-list">
+            <div class="live-rooms-empty">Đang tải danh sách phòng...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: AI vs AI -->
+      <div class="tab-panel" id="panel-aivsai">
+        <div class="form-row">
+          <label>AI Quân Trắng</label>
+          <div class="seg-group" id="aivai-w-group">
+            <button class="seg-btn" data-val="1">Tập Sự</button>
+            <button class="seg-btn active" data-val="2">Học Viên</button>
+            <button class="seg-btn" data-val="3">Đại Pháp Sư</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>AI Quân Đen</label>
+          <div class="seg-group" id="aivai-b-group">
+            <button class="seg-btn" data-val="1">Tập Sự</button>
+            <button class="seg-btn active" data-val="2">Học Viên</button>
+            <button class="seg-btn" data-val="3">Đại Pháp Sư</button>
+          </div>
+        </div>
+        <button id="btn-start-aivsai" class="btn-primary">Xem Đại Chiến Tượng Đá</button>
+      </div>
+
+      <div class="menu-footer-tip">
+        Chuột trái xoay / chọn quân • Cuộn phóng to • Phím <code>P</code> Góc POV • <code>C</code> Camera Điện Ảnh • <code>M</code> Nhạc
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= IN-GAME HUD ================= -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Status Bar -->
+    <div class="hud-top">
+      <div class="hud-pill hud-mode-pill">
+        <span id="hud-mode-label">Đấu Máy AI</span>
+        <span id="hud-lan-badge" class="lan-badge hidden"></span>
+        <button id="btn-copy-radmin" class="btn-mini hidden" title="Sao chép link mời bạn bè vào phòng">📋 Copy Link Mời</button>
+      </div>
+
+      <div class="hud-status-banner" id="hud-status-banner">
+        <span class="turn-dot white" id="turn-dot"></span>
+        <span id="hud-status-text">Lượt Trắng (Đá Vôi Ngà)</span>
+      </div>
+
+      <div class="hud-pill hud-right-pill">
+        <div id="clock-bar" class="clock-bar hidden">
+          <span id="clock-w" class="clock-chip">♔ 10:00</span>
+          <span id="clock-b" class="clock-chip">♚ 10:00</span>
+        </div>
+        <button id="btn-toggle-log" class="btn-mini">📜 Biên Bản</button>
+        <button id="btn-menu" class="btn-mini">🏛 Menu</button>
+      </div>
+    </div>
+
+    <!-- Captured Pieces & AIvAI Bar -->
+    <div class="hud-subrow">
+      <div class="captured-tray" id="captured-white" title="Quân Đen bị tiêu diệt"></div>
+      <div class="aivai-controls hidden" id="aivai-controls">
+        <button id="btn-ai-pause" class="btn-mini">⏸ Tạm Dừng</button>
+        <button id="btn-ai-speed" class="btn-mini">⚡ Tốc độ: Vừa</button>
+      </div>
+      <div class="captured-tray" id="captured-black" title="Quân Trắng bị tiêu diệt"></div>
+    </div>
+
+    <!-- Move History Drawer -->
+    <aside id="move-log-drawer" class="gothic-panel move-log hidden">
+      <div class="panel-head">
+        <span>Biên Bản Trận Đấu</span>
+        <button id="btn-close-log" class="btn-x">✕</button>
+      </div>
+      <ol id="move-log-list"></ol>
+    </aside>
+
+    <!-- Audio Drawer -->
+    <aside id="audio-drawer" class="gothic-panel audio-drawer hidden">
+      <div class="panel-head">
+        <span>Âm Thanh &amp; Nhạc Phim</span>
+        <button id="btn-close-audio" class="btn-x">✕</button>
+      </div>
+      <div class="audio-row">
+        <label><input type="checkbox" id="chk-music" checked /> Nhạc nền Giao Hưởng (Thu âm thật)</label>
+        <select id="select-ost-track" class="ost-select">
+          <option value="dark_descent">Dark Descent — Hầm Mộ Huyền Bí</option>
+          <option value="arcana">The Fall of Arcana — Phép Thuật Hào Hùng</option>
+          <option value="colossus">Blackmoor Colossus — Đại Chiến Hợp Xướng</option>
+        </select>
+        <input type="range" id="rng-music" min="0" max="1" step="0.02" value="0.56" />
+      </div>
+      <div class="audio-row">
+        <label><input type="checkbox" id="chk-sfx" checked /> Hiệu ứng Chiến Đấu, Đại Bác &amp; Đá Nổ (Thu âm thật)</label>
+        <input type="range" id="rng-sfx" min="0" max="1" step="0.02" value="0.90" />
+      </div>
+      <div class="audio-ost-box">
+        <div class="ost-title">Nhạc MP3 OST riêng từ máy:</div>
+        <div id="ost-current-name" class="ost-name">Đang dùng nhạc Phù Thủy tổng hợp</div>
+        <div class="ost-actions">
+          <label class="btn-mini file-btn">
+            🎵 Nạp MP3 OST
+            <input type="file" id="input-custom-ost" accept="audio/*" hidden />
+          </label>
+          <button id="btn-clear-ost" class="btn-mini hidden">Về Nhạc Mặc Định</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom Cinematic Control Dock -->
+    <div class="hud-bottom">
+      <div class="dock-bar">
+        <button id="btn-cinematic" class="dock-btn active" title="Bật/tắt camera cận cảnh khi ăn quân (Phím C)">
+          🎬 Điện Ảnh: BẬT
+        </button>
+        <button id="btn-pov" class="dock-btn" title="Góc nhìn ngang tầm chiến binh như Harry & Ron (Phím P)">
+          👁 Góc POV
+        </button>
+        <button id="btn-overview" class="dock-btn" title="Góc toàn cảnh hầm đá (Phím O)">
+          🏰 Toàn Cảnh
+        </button>
+        <button id="btn-flip" class="dock-btn" title="Đổi góc nhìn Trắng / Đen thủ công (Phím V)">
+          🔄 Xoay Góc
+        </button>
+        <button id="btn-undo" class="dock-btn" title="Đi lại nước vừa rồi">
+          ↩ Đi Lại
+        </button>
+        <button id="btn-hint" class="dock-btn" title="Gợi ý nước đi hay nhất bằng AI (Phím H)">
+          💡 Gợi Ý
+        </button>
+        <button id="btn-audio" class="dock-btn" title="Nhạc nền, SFX & nạp MP3 OST (Phím M)">
+          🔊 Âm Thanh
+        </button>
+        <button id="btn-resign" class="dock-btn danger hidden" title="Xin thua">
+          🏳 Đầu Hàng
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PAWN PROMOTION MODAL ================= -->
+  <div id="promo-modal" class="overlay-backdrop hidden">
+    <div class="gothic-card promo-card">
+      <h2>Phong Cấp Chiến Binh</h2>
+      <p>Chọn tượng đá mới triệu hồi từ tro bụi:</p>
+      <div class="promo-grid">
+        <button class="promo-btn" data-piece="q">♛ Hậu</button>
+        <button class="promo-btn" data-piece="r">♜ Xe</button>
+        <button class="promo-btn" data-piece="b">♝ Tượng</button>
+        <button class="promo-btn" data-piece="n">♞ Mã</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= GRAND VICTORY / ENDGAME BANNER ================= -->
+  <div id="endgame-banner" class="endgame-banner hidden">
+    <div class="gothic-card endgame-card">
+      <div class="crest-line" id="endgame-tag">✦ ĐẠI CHIẾN THẮNG • CHIẾU HẾT ✦</div>
+      <h2 id="endgame-title">Quân Trắng Chiến Thắng!</h2>
+      <p id="endgame-reason">Đế Vương đối phương đã giải ấn buông kiếm đầu hàng!</p>
+      <div id="endgame-stats" class="endgame-stats"></div>
+      <div class="endgame-actions">
+        <button id="btn-rematch" class="btn-primary">Tái Đấu</button>
+        <button id="btn-admire" class="btn-secondary">👁 Ngắm Chiến Trường</button>
+        <button id="btn-end-menu" class="btn-secondary">Về Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

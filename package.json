@@ -1,0 +1,15 @@
+{
+  "name": "wizard-chess",
+  "version": "1.0.0",
+  "description": "Harry Potter (2001) Cinematic 3D Gothic Wizard's Chess",
+  "type": "module",
+  "main": "serve.mjs",
+  "scripts": {
+    "start": "node serve.mjs",
+    "verify": "node tests/verify.mjs"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "three": "^0.188.0"
+  }
+}
