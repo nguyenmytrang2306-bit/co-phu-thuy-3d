@@ -514,6 +514,11 @@ export function createPetrifiedWarrior(pack, type, color) {
   let cannon = null;
   let horse = null;
   let tower = null;
+  let siegeWheels = [];
+  let ramGroup = null;
+  let floatingBlades = [];
+  let queenRuneRing = null;
+  let queenOrbRing = null;
   let crownRef = null;
   let kingCapeRef = null;
   let height = 2.05;
@@ -561,24 +566,73 @@ export function createPetrifiedWarrior(pack, type, color) {
     }
     height = 2.15;
   } else if (type === 'r') {
-    // 3. ROOK — SIEGE TOWER GARRISON (Gilded Battlement Crown + Glowing Keep Slit + Armored Sentinel Atop!)
+    // 3. ROOK — ARMORED SIEGE BATTERING RAM FORTRESS (4 Spinning Iron Wheels + Flaming Bronze Ram + Gothic Keep + Commander!)
     tower = new THREE.Group();
     tower.position.y = plinthH;
-    const rookMesh = addProp(pack.rookTower, 1.56, true);
-    // Bright metallic battlement band & glowing furnace arch so Rook tower reads instantly from across the board!
-    const towerBand = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.045, 8, 24), sh.inlay);
+
+    // Armored Siege Carriage Chassis
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.34, 1.18), sh.frozenProp);
+    chassis.position.y = 0.30;
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    const ironTrim = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.08, 1.24), sh.inlay);
+    ironTrim.position.y = 0.45;
+    tower.add(chassis, ironTrim);
+
+    // 4 Giant Spoked Iron Siege Wheels (spin smoothly as the fortress rolls & charges!)
+    const makeSiegeWheel = () => {
+      const wg = new THREE.Group();
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.048, 8, 18), sh.inlay);
+      rim.rotation.y = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), sh.inlay);
+      hub.rotation.z = Math.PI / 2;
+      wg.add(rim, hub);
+      for (let s = 0; s < 4; s++) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.50, 0.045), sh.frozenProp);
+        spoke.rotation.x = (s * Math.PI) / 4;
+        wg.add(spoke);
+      }
+      return wg;
+    };
+    for (const [wx, wz] of [[-0.54, 0.36], [0.54, 0.36], [-0.54, -0.36], [0.54, -0.36]]) {
+      const w = makeSiegeWheel();
+      w.position.set(wx, 0.27, wz);
+      siegeWheels.push(w);
+      tower.add(w);
+    }
+
+    // Gothic Stone Fortress Tower rising solidly from carriage
+    const rookMesh = addProp(pack.rookTower, 1.48, true);
+    rookMesh.position.y = 0.32;
+    const towerBand = new THREE.Mesh(new THREE.TorusGeometry(0.49, 0.05, 8, 24), sh.inlay);
     towerBand.rotation.x = Math.PI / 2;
-    towerBand.position.y = 1.28;
-    const towerEmber = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.14), sh.gem);
-    towerEmber.position.set(0, 0.56, 0.36);
-    tower.add(rookMesh, towerBand, towerEmber);
+    towerBand.position.y = 1.56;
+    const furnaceGlow = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.12), sh.gem);
+    furnaceGlow.position.set(0, 0.42, 0.56);
+    tower.add(rookMesh, towerBand, furnaceGlow);
+
+    // Protruding Flaming Bronze Battering Ram (punches forward during Siege Charge!)
+    ramGroup = new THREE.Group();
+    ramGroup.position.set(0, 0.38, 0.28);
+    const ramBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.92, 10), sh.frozenProp);
+    ramBeam.rotation.x = Math.PI / 2;
+    ramBeam.position.z = 0.20;
+    const ramHead = new THREE.Mesh(new THREE.ConeGeometry(0.20, 0.44, 6), sh.inlay);
+    ramHead.rotation.x = Math.PI / 2;
+    ramHead.position.z = 0.72;
+    const ramRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.032, 6, 14), sh.gem);
+    ramRing.position.z = 0.54;
+    ramGroup.add(ramBeam, ramHead, ramRing);
+    tower.add(ramGroup);
+
     body.add(tower);
 
-    paladin = spawnPaladin(1.48, { showSword: false, showShield: true, showHelmet: true });
-    paladin.char.position.set(0, plinthH + 1.30, 0.02);
+    // Fortress Commander braced solidly inside the upper battlements!
+    paladin = spawnPaladin(1.38, { showSword: false, showShield: true, showHelmet: true });
+    paladin.char.position.set(0, plinthH + 1.50, -0.02);
     body.add(paladin.char);
 
-    weapon = normalizeStatic(pack.hammer, 1.42);
+    weapon = normalizeStatic(pack.hammer, 1.38);
     weapon.traverse((c) => { if (c.isMesh) { c.material = sh.inlay; c.castShadow = false; } });
     if (paladin.bones.rightHand) {
       const bInv = getBoneInvScale(paladin.bones.rightHand);
@@ -587,7 +641,7 @@ export function createPetrifiedWarrior(pack, type, color) {
       weapon.rotation.set(Math.PI * 0.48, 0, 0);
       paladin.bones.rightHand.add(weapon);
     }
-    height = 2.98;
+    height = 3.04;
   } else if (type === 'n') {
     // 4. KNIGHT — MOUNTED CAVALRY (Angled 3/4 Profile = Unmistakable Rearing Horse Silhouette from Opposite Side!)
     horse = new THREE.Group();
@@ -628,12 +682,47 @@ export function createPetrifiedWarrior(pack, type, color) {
     const queenGlowRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.036, 8, 28), sh.gem);
     queenGlowRing.rotation.x = Math.PI / 2;
     queenGlowRing.position.y = plinthH + 0.13;
-    body.add(queenStep, queenGlowRing);
+    // Rotating Arcane Rune Ring hovering around Queen's dais!
+    queenRuneRing = new THREE.Group();
+    queenRuneRing.position.y = plinthH + 0.18;
+    const outerRune = new THREE.Mesh(new THREE.RingGeometry(0.66, 0.74, 24), sh.gem);
+    outerRune.rotation.x = -Math.PI / 2;
+    const hexRune = new THREE.Mesh(new THREE.RingGeometry(0.50, 0.56, 6), sh.inlay);
+    hexRune.rotation.x = -Math.PI / 2;
+    queenRuneRing.add(outerRune, hexRune);
+    body.add(queenStep, queenGlowRing, queenRuneRing);
 
-    const qBaseY = plinthH + 0.14;
-    paladin = spawnPaladin(2.44, { showSword: false, showShield: false, showHelmet: false });
+    const qBaseY = plinthH + 0.16;
+    paladin = spawnPaladin(2.42, { showSword: false, showShield: false, showHelmet: false });
+    // Sleeker, more regal Queen silhouette so she reads distinctly from the broad-shouldered King!
+    paladin.char.scale.x *= 0.85;
+    paladin.char.scale.z *= 0.85;
     paladin.char.position.y = qBaseY;
     body.add(paladin.char);
+
+    // 4 Floating Gilded Arcane Swords arranged in a radiant royal fan behind the Queen!
+    const bladeAngles = [-0.72, -0.26, 0.26, 0.72];
+    const bladeHeights = [1.85, 2.28, 2.28, 1.85];
+    for (let i = 0; i < 4; i++) {
+      const fb = new THREE.Group();
+      const bMesh = normalizeStatic(pack.sword, 1.28);
+      bMesh.traverse((c) => {
+        if (!c.isMesh) return;
+        c.material = sh.inlay;
+        c.castShadow = false;
+      });
+      const gemCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), sh.gem);
+      gemCore.position.y = 0.34;
+      fb.add(bMesh, gemCore);
+      const bx = Math.sin(bladeAngles[i]) * 0.78;
+      const by = qBaseY + bladeHeights[i];
+      const bz = -0.34 - Math.abs(bladeAngles[i]) * 0.16;
+      fb.position.set(bx, by, bz);
+      fb.rotation.z = -bladeAngles[i] * 0.85;
+      fb.userData = { basePos: fb.position.clone(), phase: i * 1.45, baseRotZ: fb.rotation.z };
+      floatingBlades.push(fb);
+      body.add(fb);
+    }
 
     // Towering Ornate 9-Spire Jewelled Crown + Gothic Sunburst Halo Arch behind head!
     const crown = new THREE.Group();
@@ -689,14 +778,16 @@ export function createPetrifiedWarrior(pack, type, color) {
     collarArc.rotation.x = -0.25;
     body.add(collarArc);
 
-    // Left hand holds Radiant Sovereign Arcane Orb!
+    // Left hand holds Radiant Sovereign Arcane Orb with spinning double rings!
     if (paladin.bones.leftHand) {
       const lInv = getBoneInvScale(paladin.bones.leftHand);
       const orbGroup = new THREE.Group();
-      orbGroup.add(
-        new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 1), sh.gem),
-        new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.022, 6, 16), sh.inlay)
-      );
+      const orbRingA = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.022, 6, 16), sh.inlay);
+      const orbRingB = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.018, 6, 16), sh.gem);
+      orbRingB.rotation.x = Math.PI / 2;
+      queenOrbRing = new THREE.Group();
+      queenOrbRing.add(orbRingA, orbRingB);
+      orbGroup.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 1), sh.gem), queenOrbRing);
       orbGroup.scale.setScalar(lInv);
       orbGroup.position.set(0, 0.12 * lInv, 0.08 * lInv);
       paladin.bones.leftHand.add(orbGroup);
@@ -850,11 +941,19 @@ export function createPetrifiedWarrior(pack, type, color) {
     if (!paladin) return;
     const b = paladin.bones;
     if (type === 'n') {
-      // Straddle horse ribs cleanly (legs angled down & outward around barrel!)
-      if (b.leftUpLeg) { b.leftUpLeg.rotation.x = 0.55; b.leftUpLeg.rotation.z = -0.42; }
-      if (b.rightUpLeg) { b.rightUpLeg.rotation.x = 0.55; b.rightUpLeg.rotation.z = 0.42; }
-      if (b.leftLeg) b.leftLeg.rotation.x = -0.68;
-      if (b.rightLeg) b.rightLeg.rotation.x = -0.68;
+      // TRUE ANATOMICAL HORSEBACK STRADDLE (relative to Mixamo restQuats — NEVER flips legs upside down!)
+      const rq = paladin.restQuats;
+      const setRel = (key, rx, ry, rz) => {
+        const bone = b[key];
+        const base = rq?.[key];
+        if (!bone || !base) return;
+        const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+        bone.quaternion.copy(base).multiply(dq);
+      };
+      setRel('leftUpLeg', -0.62, 0.22, -0.34);
+      setRel('rightUpLeg', -0.62, -0.22, 0.34);
+      setRel('leftLeg', 0.88, 0, 0);
+      setRel('rightLeg', 0.88, 0, 0);
     }
     if (poseOverride === 'guard') {
       if (b.rightArm) { b.rightArm.rotation.x = -1.1; b.rightArm.rotation.z = -0.45; }
@@ -908,7 +1007,29 @@ export function createPetrifiedWarrior(pack, type, color) {
     }
   }
 
+  let idleTime = Math.random() * 10;
+
+  function setBladesVisible(vis) {
+    for (const fb of floatingBlades) fb.visible = Boolean(vis);
+  }
+
   function update(dt) {
+    idleTime += dt;
+    // Animate Queen's floating Arcane Swords, floor rune ring & orbiting hand rings smoothly!
+    if (queenRuneRing) queenRuneRing.rotation.y += dt * 0.75;
+    if (queenOrbRing) {
+      queenOrbRing.rotation.y += dt * 2.2;
+      queenOrbRing.rotation.x += dt * 1.4;
+    }
+    if (floatingBlades.length > 0) {
+      for (const fb of floatingBlades) {
+        if (!fb.visible) continue;
+        const bp = fb.userData.basePos;
+        const ph = fb.userData.phase;
+        fb.position.y = bp.y + Math.sin(idleTime * 2.4 + ph) * 0.085;
+        fb.rotation.z = fb.userData.baseRotZ + Math.sin(idleTime * 1.8 + ph) * 0.06;
+      }
+    }
     if (poseOverride === 'kneel' && kneelFrac < 1) {
       kneelFrac = Math.min(1, kneelFrac + dt * 1.15);
     } else if (poseOverride !== 'kneel' && kneelFrac > 0) {
@@ -935,11 +1056,19 @@ export function createPetrifiedWarrior(pack, type, color) {
     if (horse) { horse.position.set(0, plinthH, -0.04); horse.rotation.set(0, 0.54, 0); }
     if (cannon) { cannon.position.set(-0.14, plinthH, 0.08); cannon.rotation.set(0, 0, 0); }
     if (tower) { tower.position.set(0, plinthH, 0); tower.rotation.set(0, 0, 0); }
+    if (ramGroup) { ramGroup.position.set(0, 0.38, 0.28); }
+    if (floatingBlades.length > 0) {
+      for (const fb of floatingBlades) {
+        fb.visible = true;
+        fb.position.copy(fb.userData.basePos);
+        fb.rotation.set(0, 0, fb.userData.baseRotZ);
+      }
+    }
     if (paladin) {
-      if (type === 'r') paladin.char.position.set(0, plinthH + 1.30, 0.02);
+      if (type === 'r') paladin.char.position.set(0, plinthH + 1.50, -0.02);
       else if (type === 'b') paladin.char.position.set(0.36, plinthH, -0.26);
       else if (type === 'n') paladin.char.position.set(0, 0.84, -0.02);
-      else if (type === 'q') paladin.char.position.set(0, plinthH + 0.14, 0);
+      else if (type === 'q') paladin.char.position.set(0, plinthH + 0.16, 0);
       else if (type === 'k') paladin.char.position.set(0, plinthH + 0.16, 0);
       else paladin.char.position.set(0, plinthH, 0);
       paladin.char.rotation.set(type === 'n' ? 0.08 : 0, 0, 0);
@@ -970,7 +1099,21 @@ export function createPetrifiedWarrior(pack, type, color) {
     height,
     radius: plinthR,
     baseYaw: isWhite ? Math.PI : 0,
-    joints: { body, horse, cannon, tower, weapon, crown: crownRef, paladin },
+    joints: {
+      body,
+      horse,
+      cannon,
+      tower,
+      siegeWheels,
+      ramGroup,
+      floatingBlades,
+      queenRuneRing,
+      queenOrbRing,
+      weapon,
+      crown: crownRef,
+      paladin,
+    },
+    setBladesVisible,
     setTargetPetrify,
     setPetrifyImmediate,
     getPetrify: () => currentPetrify,

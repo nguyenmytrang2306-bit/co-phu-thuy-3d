@@ -30,6 +30,8 @@ export class EffectsEngine {
     this.beams = [];
     this.lightningBolts = [];
     this.fallingWeapons = [];
+    this.flyingBlades = [];
+    this.arcaneCircles = [];
     this.totalShatteredShards = 0;
 
     // Dynamic high-intensity Combat Impact Flash PointLight (illuminates chamber on parry & shatter!)
@@ -556,6 +558,81 @@ export class EffectsEngine {
     this.spawnShockwave(new THREE.Vector3(pos.x, 0, pos.z), colorHex, 3.6);
   }
 
+  // Queen's Signature Homing 3D Floating Arcane Blade Projectile!
+  spawnFlyingBlade(startPos, targetPos, colorHex = 0xffe69c, onHit = null) {
+    const bladeGroup = new THREE.Group();
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    // Sleek glowing double-edged arcane greatsword pointing along +Z
+    const bladeCore = new THREE.Mesh(new THREE.ConeGeometry(0.065, 1.55, 4), coreMat);
+    bladeCore.rotation.x = Math.PI / 2;
+    const bladeAura = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.75, 4), glowMat);
+    bladeAura.rotation.x = Math.PI / 2;
+    const crossGuard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.08), glowMat);
+    crossGuard.position.z = -0.62;
+    bladeGroup.add(bladeCore, bladeAura, crossGuard);
+
+    bladeGroup.position.copy(startPos);
+    bladeGroup.lookAt(targetPos);
+    this.group.add(bladeGroup);
+
+    this.flyingBlades.push({
+      mesh: bladeGroup,
+      start: startPos.clone(),
+      end: targetPos.clone(),
+      colorHex,
+      onHit,
+      age: 0,
+      duration: 0.24,
+      hitFired: false,
+      trailAccum: 0,
+    });
+  }
+
+  // Queen's Glowing Rotating Magic Summoning Circle on the Stone Floor!
+  spawnArcaneCircle(pos, colorHex = 0xffe296, maxScale = 2.4, maxAge = 1.45) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const outer = new THREE.Mesh(new THREE.RingGeometry(0.86, 0.98, 32), mat);
+    outer.rotation.x = -Math.PI / 2;
+    const inner = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.54, 6), mat);
+    inner.rotation.x = -Math.PI / 2;
+    const star = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.72, 3), mat);
+    star.rotation.x = -Math.PI / 2;
+    g.add(outer, inner, star);
+    g.position.set(pos.x, 0.055, pos.z);
+    g.scale.setScalar(0.2);
+    this.group.add(g);
+    this.arcaneCircles.push({ group: g, mat, age: 0, maxAge, maxScale });
+  }
+
+  // Queen's Instant Arcane Blink Teleport Flash!
+  spawnArcaneBlink(pos, colorHex = 0xffe296) {
+    this.triggerImpactFlash(new THREE.Vector3(pos.x, 1.8, pos.z), colorHex, 195);
+    this.spawnSparks(new THREE.Vector3(pos.x, 1.25, pos.z), 30, 1.55);
+    this.spawnShockwave(new THREE.Vector3(pos.x, 0, pos.z), colorHex, 3.1);
+    this.spawnArcaneCircle(pos, colorHex, 1.85, 0.65);
+  }
+
   clearAll() {
     for (const s of this.shards) this.group.remove(s.mesh);
     this.shards.length = 0;
@@ -605,6 +682,15 @@ export class EffectsEngine {
       this.group.remove(fw.mesh);
     }
     this.fallingWeapons.length = 0;
+    for (const fb of this.flyingBlades) {
+      this.group.remove(fb.mesh);
+    }
+    this.flyingBlades.length = 0;
+    for (const ac of this.arcaneCircles) {
+      this.group.remove(ac.group);
+      ac.mat.dispose();
+    }
+    this.arcaneCircles.length = 0;
     this.impactFlashIntensity = 0;
     this.impactLight.intensity = 0;
   }
@@ -808,27 +894,49 @@ export class EffectsEngine {
       lb.glowMat.opacity = flicker * 0.72;
     }
 
+    // 4f. Queen's Homing Flying Arcane Blades
+    for (let i = this.flyingBlades.length - 1; i >= 0; i--) {
+      const fb = this.flyingBlades[i];
+      fb.age += dt;
+      const t = Math.min(1, fb.age / fb.duration);
+      const ease = t * t * (2 - t);
+      fb.mesh.position.lerpVectors(fb.start, fb.end, ease);
+      fb.mesh.rotation.z += dt * 14;
+      fb.trailAccum += dt;
+      if (fb.trailAccum > 0.03) {
+        fb.trailAccum = 0;
+        this.spawnSparks(fb.mesh.position, 2, 0.55);
+      }
+      if (t >= 1) {
+        if (!fb.hitFired) {
+          fb.hitFired = true;
+          this.spawnSparks(fb.end, 16, 1.3);
+          this.triggerImpactFlash(fb.end, fb.colorHex, 130);
+          if (fb.onHit) fb.onHit();
+        }
+        this.group.remove(fb.mesh);
+        this.flyingBlades.splice(i, 1);
+      }
+    }
+
+    // 4g. Queen's Rotating Arcane Summoning Circles
+    for (let i = this.arcaneCircles.length - 1; i >= 0; i--) {
+      const ac = this.arcaneCircles[i];
+      ac.age += dt;
+      if (ac.age >= ac.maxAge) {
+        this.group.remove(ac.group);
+        ac.mat.dispose();
+        this.arcaneCircles.splice(i, 1);
+        continue;
+      }
+      const t = ac.age / ac.maxAge;
+      const grow = Math.min(1, t * 4.5);
+      ac.group.scale.setScalar(ac.maxScale * (0.25 + 0.75 * grow));
+      ac.group.rotation.y += dt * 2.4;
+      ac.mat.opacity = t > 0.72 ? ((1 - t) / 0.28) * 0.85 : 0.85;
+    }
+
     // 5. King's falling greatsword physics (Checkmate Surrender!)
-    for (const pr of this.projectiles) {
-      this.group.remove(pr.mesh);
-    }
-    this.projectiles.length = 0;
-    for (const sa of this.slashArcs) {
-      this.group.remove(sa.mesh);
-      sa.mesh.geometry.dispose();
-      sa.mesh.material.dispose();
-    }
-    this.slashArcs.length = 0;
-    for (const bm of this.beams) {
-      this.group.remove(bm.mesh);
-      bm.mesh.geometry.dispose();
-      bm.mesh.material.dispose();
-    }
-    this.beams.length = 0;
-    for (const lb of this.lightningBolts) {
-      this.group.remove(lb.group);
-    }
-    this.lightningBolts.length = 0;
     for (const fw of this.fallingWeapons) {
       if (fw.settled) continue;
       fw.vel.y += g * 0.88 * dt;

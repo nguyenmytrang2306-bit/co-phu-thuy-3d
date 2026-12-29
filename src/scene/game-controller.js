@@ -652,15 +652,19 @@ export class WizardChessController {
       this.effects.spawnUnpetrifyFlakes(endPos, victim.color, 18);
     }
 
-    // Play real Mixamo skeletal walk/run animation while moving!
-    if (!isCannonShot) {
-      attacker.playAnim(isCapture ? 'run' : 'walk', { loop: true, timeScale: isCapture ? 1.25 : 1.05 });
-    } else {
+    // Play real Mixamo skeletal animations (Knight stays braced in saddle; Queen levitates; Rook commander holds battlements!)
+    if (attacker.type === 'n') {
+      attacker.freezeStatuePose();
+      attacker.setPoseOverride('guard');
+    } else if (attacker.type === 'q' || attacker.type === 'r' || isCannonShot) {
       attacker.playAnim('powerup', { loop: false, timeScale: 1.0 });
+    } else {
+      attacker.playAnim(isCapture ? 'run' : 'walk', { loop: true, timeScale: isCapture ? 1.25 : 1.05 });
     }
 
-    // Engage distance right before melee strike (or ranged artillery distance for Bishop Cannon!)
-    const engageDist = isCannonShot ? Math.min(dist, Math.max(0.01, dist - 4.2)) : Math.min(dist, Math.max(0.01, dist - 1.62));
+    // Engage distance right before melee strike (wider runway for Rook Siege Ram, Queen Blade Storm, Bishop Cannon!)
+    const standoffGap = isCannonShot ? 4.2 : attacker.type === 'q' ? 2.95 : attacker.type === 'r' ? 2.35 : 1.62;
+    const engageDist = Math.min(dist, Math.max(0.01, dist - standoffGap));
     const engagePos = startPos.clone().addScaledVector(normDir, engageDist);
 
     // SMART OCCLUSION-FREE WIDE COMBAT CAMERA (12 candidates + bystander occlusion fade!)
@@ -709,13 +713,15 @@ export class WizardChessController {
       slideDur,
       standoffDur: 0.30,
       clashDur: 0.36,
-      windupDur: attacker.type === 'r' ? 0.62 : attacker.type === 'n' ? 0.54 : attacker.type === 'k' ? 0.64 : 0.46,
-      strikeDur: attacker.type === 'q' ? 0.54 : 0.28,
+      windupDur: attacker.type === 'r' ? 0.56 : attacker.type === 'n' ? 0.52 : attacker.type === 'q' ? 0.50 : attacker.type === 'k' ? 0.64 : 0.46,
+      strikeDur: attacker.type === 'q' ? 0.86 : attacker.type === 'r' ? 0.36 : 0.30,
       cannonAimDur: 0.68,
       cannonFired: false,
       cannonHit: false,
       fuseAccum: 0,
       flurryCount: 0,
+      queenBound: false,
+      queenBlinked: false,
       skyStruck: false,
       parried: false,
       whooshed: false,
@@ -823,12 +829,24 @@ export class WizardChessController {
       const targetPos = a.isCapture ? a.engagePos : a.endPos;
       attacker.root.position.lerpVectors(a.startPos, targetPos, e);
       if (attacker.type === 'n') {
-        // Cavalry galloping bound!
-        attacker.root.position.y = Math.sin(p * Math.PI) * 1.25;
-        if (j.horse) j.horse.rotation.x = -Math.sin(p * Math.PI) * 0.30;
-      } else if (attacker.type === 'r' && a.isCapture) {
-        // Heavy fortress siege ram shaking the stone tiles as it approaches!
-        attacker.root.position.y = Math.abs(Math.sin(p * Math.PI * 6)) * 0.05;
+        // KNIGHT: Straighten horse forward (0 deg — NO sideways tipping!) & vault high cleanly over pieces!
+        attacker.root.position.y = Math.sin(p * Math.PI) * 2.15;
+        if (j.horse) {
+          j.horse.rotation.y = THREE.MathUtils.lerp(j.horse.rotation.y, 0.0, Math.min(1, dt * 10));
+          j.horse.rotation.x = -Math.cos(p * Math.PI) * 0.16;
+        }
+      } else if (attacker.type === 'r') {
+        // ROOK: 4 Giant Iron Siege Wheels roll smoothly across the stone board!
+        attacker.root.position.y = Math.abs(Math.sin(p * Math.PI * 8)) * 0.035;
+        if (j.siegeWheels) {
+          for (const w of j.siegeWheels) w.rotation.x += dt * 11.5;
+        }
+      } else if (attacker.type === 'q') {
+        // QUEEN: Mystical Levitation Glide above the tiles (never trudging on foot!)
+        attacker.root.position.y = 0.26 + Math.sin(p * Math.PI) * 0.38;
+        if (Math.random() < 0.35) {
+          this.effects.spawnSparks(attacker.root.position.clone().add(new THREE.Vector3(0, 0.25, 0)), 2, 0.6);
+        }
       } else {
         attacker.root.position.y = Math.sin(p * Math.PI) * 0.05;
       }
@@ -843,6 +861,9 @@ export class WizardChessController {
         const rf = squareToWorld(a.castleRookFrom);
         const rt = squareToWorld(a.castleRookTo);
         a.castleRook.root.position.lerpVectors(rf, rt, e);
+        if (a.castleRook.joints?.siegeWheels) {
+          for (const w of a.castleRook.joints.siegeWheels) w.rotation.x += dt * 11.0;
+        }
       }
 
       a.trailAccum += dt;
@@ -852,16 +873,20 @@ export class WizardChessController {
       }
 
       if (p >= 1) {
-        attacker.root.position.y = 0;
+        if (attacker.type !== 'q' || !a.isCapture) attacker.root.position.y = 0;
+        if (j.horse) j.horse.rotation.x = 0;
         a.t = 0;
         if (a.isCapture) {
-          this.sound.playStoneThud(attacker.type === 'r' ? 1.2 : 0.75);
-          this.addCameraShake(attacker.type === 'r' ? 0.24 : 0.10, 0.16);
+          this.sound.playStoneThud(attacker.type === 'r' ? 1.25 : attacker.type === 'n' ? 1.0 : 0.75);
+          this.addCameraShake(attacker.type === 'r' ? 0.26 : attacker.type === 'n' ? 0.22 : 0.10, 0.18);
+          if (attacker.type === 'n') {
+            this.effects.spawnDustCloud(attacker.root.position, 10, 0xd4cab8, 0.9);
+          }
           attacker.setPoseOverride('guard');
           a.phase = 'standoff';
         } else {
-          this.sound.playStoneThud(0.55);
-          this.effects.spawnDustCloud(a.endPos, 6, attacker.color === 'w' ? 0xd4cab8 : 0x7c8490, 0.55);
+          this.sound.playStoneThud(attacker.type === 'n' ? 0.9 : 0.55);
+          this.effects.spawnDustCloud(a.endPos, attacker.type === 'n' ? 12 : 6, attacker.color === 'w' ? 0xd4cab8 : 0x7c8490, attacker.type === 'n' ? 0.95 : 0.55);
           attacker.setTargetPetrify(1.0);
           if (a.castleRook) a.castleRook.setTargetPetrify(1.0);
           a.phase = 'settle';
@@ -874,54 +899,97 @@ export class WizardChessController {
         victim.root.rotation.y = a.victimFaceYaw;
         victim.setPoseOverride('guard');
       }
+      if (attacker.type === 'q') {
+        attacker.root.position.y = THREE.MathUtils.lerp(0.26, 0.95, easeOutQuad(p));
+      }
       attacker.setPoseOverride('windup');
       if (p >= 1) {
         a.t = 0;
-        // Queen & Rook & King & Knight jump straight into their unique signature openers!
         a.phase = 'clash';
       }
     } else if (a.phase === 'clash') {
-      // OPENING CLASH — Distinct per piece!
+      // OPENING CLASH — Unique Dramatic Opener per Piece!
       a.t += dt / a.clashDur;
       const p = Math.min(1, a.t);
-      const lunge = Math.sin(p * Math.PI);
-      attacker.root.position.lerpVectors(a.engagePos, a.endPos, lunge * 0.30);
-      attacker.setPoseOverride(p < 0.45 ? 'windup' : 'strike');
 
-      if (p >= 0.44 && !a.parried && victim) {
-        a.parried = true;
-        const clashPt = a.engagePos.clone().lerp(a.endPos, 0.55);
-        clashPt.y = 1.45;
-        this.sound.playParryClash();
-        this.effects.spawnParryBurst(clashPt);
-        this.addCameraShake(0.30, 0.24);
-        this.hitStopTimer = 0.075;
+      if (attacker.type === 'q') {
+        // QUEEN: Telekinesis Bind & Levitate Enemy helplessly into mid-air!
+        attacker.root.position.y = 0.95 + easeOutQuad(p) * 0.45;
+        if (!a.queenBound && victim) {
+          a.queenBound = true;
+          const qCol = attacker.color === 'w' ? 0xffe49c : 0xff5430;
+          this.effects.spawnArcaneCircle(a.endPos, qCol, 2.55, 1.85);
+          this.sound.playQueenDraw();
+          this.addCameraShake(0.22, 0.24);
+          victim.playAnim('impact', { loop: false, timeScale: 0.85 });
+          victim.setPoseOverride('stagger');
+          if (a.usedCinematic && a.combatCam?.finisherCamPos) {
+            this.tweenCamera(a.combatCam.finisherCamPos, a.combatCam.combatCamTarget, 0.55, COMBAT_FOV);
+          }
+        }
+        if (victim) {
+          victim.root.position.y = easeOutQuad(p) * 1.15;
+          if (Math.random() < 0.4) {
+            this.effects.spawnSparks(victim.root.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 3, 0.9);
+          }
+        }
+      } else if (attacker.type === 'r') {
+        // ROOK: Siege Fortress revs up furnace & unleashes rattling war-horn shockwave!
+        if (!a.parried && p >= 0.35 && victim) {
+          a.parried = true;
+          this.sound.playWarHorn(0.75);
+          this.effects.spawnShockwave(attacker.root.position, 0xffa64a, 2.8);
+          this.effects.spawnSparks(attacker.root.position.clone().addScaledVector(a.dir, 0.95).add(new THREE.Vector3(0, 0.65, 0)), 22, 1.3);
+          this.addCameraShake(0.28, 0.26);
+          victim.playAnim('impact', { loop: false, timeScale: 1.1 });
+          victim.setPoseOverride('stagger');
+          if (a.usedCinematic && a.combatCam?.finisherCamPos) {
+            this.tweenCamera(a.combatCam.finisherCamPos, a.combatCam.combatCamTarget, 0.52, COMBAT_FOV);
+          }
+        }
+      } else {
+        const lunge = Math.sin(p * Math.PI);
+        attacker.root.position.lerpVectors(a.engagePos, a.endPos, lunge * 0.30);
+        attacker.setPoseOverride(p < 0.45 ? 'windup' : 'strike');
+        if (j.horse) j.horse.rotation.y = 0;
 
-        // Pawn Shield Bash sends a crisp shockwave ring!
-        if (attacker.type === 'p') {
-          this.effects.spawnShockwave(a.endPos, 0x9fd2ff, 2.2);
+        if (p >= 0.44 && !a.parried && victim) {
+          a.parried = true;
+          const clashPt = a.engagePos.clone().lerp(a.endPos, 0.55);
+          clashPt.y = 1.45;
+          this.sound.playParryClash();
+          this.effects.spawnParryBurst(clashPt);
+          this.addCameraShake(0.30, 0.24);
+          this.hitStopTimer = 0.075;
+
+          if (attacker.type === 'p') {
+            this.effects.spawnShockwave(a.endPos, 0x9fd2ff, 2.2);
+          }
+
+          victim.playAnim('impact', { loop: false, timeScale: 1.15 });
+          victim.setPoseOverride('stagger');
+
+          if (attacker.type === 'n') this.sound.playHorseNeigh();
+          else if (attacker.type === 'k') this.sound.playCheckBell();
+
+          if (a.usedCinematic && a.combatCam?.finisherCamPos) {
+            this.tweenCamera(a.combatCam.finisherCamPos, a.combatCam.combatCamTarget, 0.52, COMBAT_FOV);
+          }
         }
 
-        victim.playAnim('impact', { loop: false, timeScale: 1.15 });
-        victim.setPoseOverride('stagger');
-
-        if (attacker.type === 'n') this.sound.playHorseNeigh();
-        else if (attacker.type === 'q') this.sound.playQueenDraw();
-        else if (attacker.type === 'k') this.sound.playCheckBell();
-
-        if (a.usedCinematic && a.combatCam?.finisherCamPos) {
-          this.tweenCamera(a.combatCam.finisherCamPos, a.combatCam.combatCamTarget, 0.52, COMBAT_FOV);
+        if (a.parried && victim) {
+          const stag = Math.min(1, (p - 0.44) / 0.56);
+          victim.root.position.copy(a.victimStartPos).addScaledVector(a.dir, stag * 0.28);
         }
-      }
-
-      if (a.parried && victim) {
-        const stag = Math.min(1, (p - 0.44) / 0.56);
-        victim.root.position.copy(a.victimStartPos).addScaledVector(a.dir, stag * 0.32);
       }
 
       if (p >= 1) {
         a.t = 0;
-        attacker.playAnim(attacker.type === 'r' || attacker.type === 'p' ? 'jump' : 'powerup', { loop: false, timeScale: 1.25 });
+        if (attacker.type === 'p') {
+          attacker.playAnim('jump', { loop: false, timeScale: 1.25 });
+        } else if (attacker.type !== 'n') {
+          attacker.playAnim('powerup', { loop: false, timeScale: 1.15 });
+        }
         a.phase = 'windup';
       }
     } else if (a.phase === 'windup') {
@@ -935,21 +1003,33 @@ export class WizardChessController {
         // PAWN: Leaping Execution Jump!
         attacker.root.position.y = Math.sin(p * Math.PI * 0.5) * 1.15;
       } else if (attacker.type === 'r') {
-        // ROOK: Tower rams back slightly while Sentinel LEAPS SKYWARD off the battlements with his Warhammer!
-        attacker.root.position.copy(a.engagePos).addScaledVector(a.dir, -e * 0.35);
-        if (j.paladin) {
-          j.paladin.char.position.y = 0.16 + 1.30 + e * 2.15;
-          j.paladin.char.position.z = 0.02 + e * 0.55;
+        // ROOK: Armored Siege Fortress pulls back coiling Battering Ram while furnace sprays hot sparks!
+        attacker.root.position.copy(a.engagePos).addScaledVector(a.dir, -e * 0.65);
+        if (j.siegeWheels) {
+          for (const w of j.siegeWheels) w.rotation.x -= dt * 8.0;
+        }
+        if (j.ramGroup) j.ramGroup.position.z = 0.28 - e * 0.24;
+        if (Math.random() < 0.55) {
+          const ramTip = attacker.root.position.clone().addScaledVector(a.dir, 0.9).add(new THREE.Vector3(0, 0.58, 0));
+          this.effects.spawnSparks(ramTip, 4, 1.0);
         }
       } else if (attacker.type === 'n') {
-        // KNIGHT: Warhorse rears high & steps back to jousting charge!
-        attacker.root.position.copy(a.engagePos).addScaledVector(a.dir, -e * 0.75);
-        if (j.horse) j.horse.rotation.x = -e * 0.62;
-      } else if (attacker.type === 'q') {
-        // QUEEN: Arcane Dash crouch + glowing aura swirl!
+        // KNIGHT: Dead-straight rearing Thunder Hoof Windup (keeps horse plinth cleanly grounded!)
         attacker.root.position.copy(a.engagePos).addScaledVector(a.dir, -e * 0.55);
-        if (p > 0.5 && Math.random() < 0.45) {
-          this.effects.spawnSparks(attacker.root.position.clone().add(new THREE.Vector3(0, 1.4, 0)), 3, 0.9);
+        attacker.root.position.y = e * 0.78;
+        if (j.horse) {
+          j.horse.rotation.y = 0;
+          j.horse.rotation.x = -e * 0.24;
+        }
+      } else if (attacker.type === 'q') {
+        // QUEEN: Hovers majestically high while holding suspended enemy in telekinesis & charging her 4 Floating Blades!
+        attacker.root.position.y = 1.40 + Math.sin(p * Math.PI) * 0.16;
+        if (victim) {
+          victim.root.position.y = 1.15 + Math.sin(p * Math.PI * 4) * 0.06;
+          victim.root.rotation.y = a.victimFaceYaw + Math.sin(p * Math.PI * 6) * 0.12;
+        }
+        if (Math.random() < 0.55) {
+          this.effects.spawnSparks(attacker.root.position.clone().add(new THREE.Vector3(0, 2.0, 0)), 4, 1.0);
         }
       } else if (attacker.type === 'k') {
         // KING: Summons Sovereign Sky-Strike Pillar onto his raised Greatsword!
@@ -978,7 +1058,7 @@ export class WizardChessController {
         if (attacker.type === 'p') {
           this.effects.spawnSlashArc(swingPt, a.moveYaw, 1.18, attacker.color === 'w' ? 0xdceeff : 0xff9248);
         } else if (attacker.type === 'n') {
-          this.effects.spawnSlashArc(swingPt, a.moveYaw, 0.22, attacker.color === 'w' ? 0xffe4a0 : 0xff7030);
+          this.effects.spawnSlashArc(swingPt, a.moveYaw, 1.25, attacker.color === 'w' ? 0xffe4a0 : 0xff7030);
         } else if (attacker.type === 'k') {
           this.effects.spawnSlashArc(swingPt, a.moveYaw, 1.48, attacker.color === 'w' ? 0xfff0b0 : 0xff5a22);
         }
@@ -989,43 +1069,58 @@ export class WizardChessController {
         attacker.root.position.lerpVectors(a.engagePos, a.endPos, e * 0.62);
         attacker.root.position.y = (1 - e) * 1.15;
       } else if (attacker.type === 'r') {
-        // ROOK: Sentinel crashes straight down in a METEOR WARHAMMER SLAM!
-        attacker.root.position.lerpVectors(a.engagePos, a.endPos, e * 0.75);
-        if (j.paladin) {
-          j.paladin.char.position.y = 0.16 + 1.30 + (1 - e) * 2.15;
-          j.paladin.char.position.z = 0.02 + (1 - e) * 0.55;
+        // ROOK: ARMORED SIEGE RAM CHARGE — entire fortress rams forward at full speed & punches flaming Battering Ram straight through enemy!
+        const ramStart = a.engagePos.clone().addScaledVector(a.dir, -0.65);
+        attacker.root.position.lerpVectors(ramStart, a.endPos, e * 0.88);
+        if (j.siegeWheels) {
+          for (const w of j.siegeWheels) w.rotation.x += dt * 28.0;
+        }
+        if (j.ramGroup) {
+          j.ramGroup.position.z = 0.04 + e * 0.84;
+        }
+        if (Math.random() < 0.7) {
+          this.effects.spawnSlideTrail(attacker.root.position, 0xffa64a);
         }
       } else if (attacker.type === 'n') {
-        // KNIGHT: High-speed jousting gallop launches victim SKYWARD before mid-air shatter!
-        attacker.root.position.lerpVectors(a.engagePos, a.endPos, e * 0.85);
-        if (j.horse) j.horse.rotation.x = -0.62 + e * 0.78;
-        if (victim && !a.shattered && p > 0.25) {
-          victim.root.position.y = (p - 0.25) * 4.2;
-          victim.root.rotation.x = (p - 0.25) * 3.5;
+        // KNIGHT: THUNDER HOOF STOMP — horse leaps forward & slams BOTH front hooves + mace straight down onto enemy!
+        const leapStart = a.engagePos.clone().addScaledVector(a.dir, -0.55);
+        attacker.root.position.lerpVectors(leapStart, a.endPos, e * 0.82);
+        attacker.root.position.y = (1 - e) * 0.78;
+        if (j.horse) {
+          j.horse.rotation.y = 0;
+          j.horse.rotation.x = -0.24 + e * 0.34;
         }
       } else if (attacker.type === 'q') {
-        // QUEEN: 3-HIT ARCANE BLADE FLURRY (3 glowing 3D crescent slash arcs!)
-        attacker.root.position.lerpVectors(a.engagePos, a.endPos, Math.min(1, p * 1.1));
-        const slashColor = attacker.color === 'w' ? 0xffe69c : 0xff4828;
-        if (p >= 0.16 && a.flurryCount < 1) {
-          a.flurryCount = 1;
-          this.effects.spawnSlashArc(a.endPos.clone().add(new THREE.Vector3(0, 1.35, 0)), a.moveYaw, 0.55, slashColor);
-          this.sound.playParryClash();
-        } else if (p >= 0.42 && a.flurryCount < 2) {
-          a.flurryCount = 2;
-          this.effects.spawnSlashArc(a.endPos.clone().add(new THREE.Vector3(0, 1.55, 0)), a.moveYaw, -0.55, slashColor);
-          this.sound.playHeavyWhoosh(1.25);
-        } else if (p >= 0.68 && a.flurryCount < 3) {
-          a.flurryCount = 3;
-          this.effects.spawnSlashArc(a.endPos.clone().add(new THREE.Vector3(0, 1.25, 0)), a.moveYaw, 0.0, slashColor);
-          this.sound.playParryClash();
+        // QUEEN: 4-BLADE TELEKINESIS STORM — launches her 4 Floating Swords one-by-one into the mid-air suspended enemy!
+        const qCol = attacker.color === 'w' ? 0xffe69c : 0xff4828;
+        const hitCenter = a.endPos.clone().add(new THREE.Vector3(0, 2.05, 0));
+        const fireTimes = [0.08, 0.25, 0.42, 0.59];
+        const slashTilts = [0.55, -0.55, 1.35, 0.0];
+        for (let bIdx = 0; bIdx < 4; bIdx++) {
+          if (p >= fireTimes[bIdx] && a.flurryCount <= bIdx) {
+            a.flurryCount = bIdx + 1;
+            const fb = j.floatingBlades?.[bIdx];
+            const launchOrigin = new THREE.Vector3();
+            if (fb) {
+              fb.getWorldPosition(launchOrigin);
+              fb.visible = false;
+            } else {
+              launchOrigin.copy(attacker.root.position).add(new THREE.Vector3(0, 2.5, 0));
+            }
+            this.sound.playHeavyWhoosh(1.22 + bIdx * 0.06);
+            this.effects.spawnFlyingBlade(launchOrigin, hitCenter, qCol, () => {
+              this.effects.spawnSlashArc(hitCenter, a.moveYaw, slashTilts[bIdx], qCol);
+              this.sound.playParryClash();
+              this.addCameraShake(0.24, 0.16);
+            });
+          }
         }
       } else if (attacker.type === 'k') {
         // KING: Sovereign Thunder Cleave slams Sky-Strike pillar straight onto victim!
         attacker.root.position.lerpVectors(a.engagePos, a.endPos, e * 0.58);
       }
 
-      const shatterThreshold = attacker.type === 'q' ? 0.78 : 0.62;
+      const shatterThreshold = attacker.type === 'q' ? 0.84 : 0.62;
       if (p >= shatterThreshold && !a.shattered && victim) {
         a.shattered = true;
         const vPos = victim.root.position.clone();
@@ -1033,23 +1128,29 @@ export class WizardChessController {
         this.statues.delete(a.victimSquare);
 
         this.hitStopTimer = 0.15;
-        this.addCameraShake(0.65, 0.52);
+        this.addCameraShake(0.68, 0.54);
 
-        if (attacker.type === 'r') {
+        if (attacker.type === 'r' || attacker.type === 'n') {
           this.effects.spawnMeteorSlam(vPos, attacker.color === 'w' ? 0xffe296 : 0xff7824);
         } else if (attacker.type === 'k') {
           this.effects.spawnSkyStrike(vPos, attacker.color === 'w' ? 0xffe296 : 0xff5418);
           this.effects.spawnLightningBolt(vPos, attacker.color === 'w' ? 0xd8f0ff : 0xff8030);
+        } else if (attacker.type === 'q') {
+          this.effects.spawnShockwave(a.endPos, attacker.color === 'w' ? 0xffe69c : 0xff4828, 4.0);
         }
         this.effects.shatterStatue(vPos, victim.color, a.dir, victim.height || 2.3);
-        this.sound.playShatterBurst(1.25);
+        this.sound.playShatterBurst(attacker.type === 'r' ? 1.38 : 1.25);
       }
 
       if (p >= 1) {
-        attacker.root.position.y = 0;
+        if (attacker.type !== 'q') attacker.root.position.y = 0;
         a.t = 0;
         attacker.setPoseOverride(null);
-        attacker.playAnim('walk', { loop: true, timeScale: 1.0 });
+        if (attacker.type === 'n') {
+          attacker.freezeStatuePose();
+        } else if (attacker.type !== 'q' && attacker.type !== 'r') {
+          attacker.playAnim('walk', { loop: true, timeScale: 1.0 });
+        }
         a.phase = 'settle';
       }
     } else if (a.phase === 'settle') {
@@ -1057,9 +1158,28 @@ export class WizardChessController {
       const p = Math.min(1, a.t);
       const e = easeInOutCubic(p);
 
-      attacker.root.position.lerpVectors(attacker.root.position, a.endPos, Math.min(1, dt * 6.5 + p * 0.25));
+      // QUEEN: Instant Arcane Blink from mid-air hover straight onto the conquered square!
+      if (attacker.type === 'q' && a.isCapture && !a.queenBlinked) {
+        a.queenBlinked = true;
+        const qCol = attacker.color === 'w' ? 0xffe69c : 0xff5430;
+        this.effects.spawnArcaneBlink(attacker.root.position, qCol);
+        attacker.root.position.set(a.endPos.x, 0.55, a.endPos.z);
+        this.effects.spawnArcaneBlink(a.endPos, qCol);
+        this.sound.playQueenDraw();
+        attacker.setBladesVisible(true);
+      }
+
+      attacker.root.position.x = THREE.MathUtils.lerp(attacker.root.position.x, a.endPos.x, Math.min(1, dt * 6.5 + p * 0.25));
+      attacker.root.position.z = THREE.MathUtils.lerp(attacker.root.position.z, a.endPos.z, Math.min(1, dt * 6.5 + p * 0.25));
+      attacker.root.position.y = THREE.MathUtils.lerp(attacker.root.position.y, 0, Math.min(1, dt * 7.5 + p * 0.3));
       attacker.root.rotation.y = lerpAngle(attacker.root.rotation.y, attacker.baseYaw, e);
-      if (j.horse) j.horse.rotation.x *= 1 - e;
+      if (j.horse) {
+        j.horse.rotation.x *= 1 - e;
+        j.horse.rotation.y = THREE.MathUtils.lerp(j.horse.rotation.y, 0.54, e);
+      }
+      if (j.ramGroup) {
+        j.ramGroup.position.z = THREE.MathUtils.lerp(j.ramGroup.position.z, 0.28, e);
+      }
 
       // Halfway through settle, begin RE-PETRIFYING living warrior back into a silent stone statue!
       if (p > 0.35) {
