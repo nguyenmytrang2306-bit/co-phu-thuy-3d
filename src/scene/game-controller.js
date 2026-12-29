@@ -652,10 +652,12 @@ export class WizardChessController {
       this.effects.spawnUnpetrifyFlakes(endPos, victim.color, 18);
     }
 
-    // Play real Mixamo skeletal animations (Knight stays braced in saddle; Queen levitates; Rook commander holds battlements!)
+    // Play real Mixamo skeletal animations (King marches with heavy sovereign poise — NEVER runs frantically!)
     if (attacker.type === 'n') {
       attacker.freezeStatuePose();
       attacker.setPoseOverride('guard');
+    } else if (attacker.type === 'k') {
+      attacker.playAnim('walk', { loop: true, timeScale: 0.68 });
     } else if (attacker.type === 'q' || attacker.type === 'r' || isCannonShot) {
       attacker.playAnim('powerup', { loop: false, timeScale: 1.0 });
     } else {
@@ -681,7 +683,8 @@ export class WizardChessController {
       if (this.cb.onCombatActive) this.cb.onCombatActive(true);
     }
 
-    const slideDur = isCannonShot ? 0.58 : Math.max(0.48, Math.min(1.05, 0.36 + dist * 0.08));
+    const baseSlideDur = isCannonShot ? 0.58 : Math.max(0.48, Math.min(1.05, 0.36 + dist * 0.08));
+    const slideDur = attacker.type === 'k' ? baseSlideDur * 1.42 : baseSlideDur;
     if (isCapture) {
       this.sound.playCombatStinger(slideDur + 1.2);
     } else {
@@ -711,14 +714,15 @@ export class WizardChessController {
       phase: isCannonShot ? 'cannonAim' : 'slide',
       t: 0,
       slideDur,
-      standoffDur: 0.30,
-      clashDur: 0.36,
-      windupDur: attacker.type === 'r' ? 0.56 : attacker.type === 'n' ? 0.52 : attacker.type === 'q' ? 0.50 : attacker.type === 'k' ? 0.64 : 0.46,
-      strikeDur: attacker.type === 'q' ? 0.86 : attacker.type === 'r' ? 0.36 : 0.30,
+      standoffDur: attacker.type === 'k' ? 0.36 : 0.30,
+      clashDur: attacker.type === 'k' ? 0.42 : 0.36,
+      windupDur: attacker.type === 'r' ? 0.56 : attacker.type === 'n' ? 0.52 : attacker.type === 'q' ? 0.50 : attacker.type === 'k' ? 0.58 : 0.46,
+      strikeDur: attacker.type === 'q' ? 0.86 : attacker.type === 'r' ? 0.36 : attacker.type === 'k' ? 0.22 : 0.30,
       cannonAimDur: 0.68,
       cannonFired: false,
       cannonHit: false,
       fuseAccum: 0,
+      stepAccum: 0,
       flurryCount: 0,
       queenBound: false,
       queenBlinked: false,
@@ -847,6 +851,16 @@ export class WizardChessController {
         if (Math.random() < 0.35) {
           this.effects.spawnSparks(attacker.root.position.clone().add(new THREE.Vector3(0, 0.25, 0)), 2, 0.6);
         }
+      } else if (attacker.type === 'k') {
+        // KING: Heavy, measured, earth-shaking Sovereign stride (subtle footsteps shake stone tiles!)
+        attacker.root.position.y = Math.abs(Math.sin(p * Math.PI * 3)) * 0.04;
+        a.stepAccum += dt;
+        if (a.stepAccum >= 0.34) {
+          a.stepAccum = 0;
+          this.sound.playStoneThud(0.82);
+          this.addCameraShake(0.09, 0.12);
+          this.effects.spawnDustCloud(attacker.root.position, 5, attacker.color === 'w' ? 0xd8cbb4 : 0x6f7785, 0.55);
+        }
       } else {
         attacker.root.position.y = Math.sin(p * Math.PI) * 0.05;
       }
@@ -932,6 +946,26 @@ export class WizardChessController {
           if (Math.random() < 0.4) {
             this.effects.spawnSparks(victim.root.position.clone().add(new THREE.Vector3(0, 1.0, 0)), 3, 0.9);
           }
+        }
+      } else if (attacker.type === 'k') {
+        // KING: Authoritative Sovereign Command — stands immovable & unleashes regal shockwave + cathedral bell forcing enemy back!
+        attacker.setPoseOverride('guard');
+        if (!a.parried && p >= 0.30 && victim) {
+          a.parried = true;
+          const kCol = attacker.color === 'w' ? 0xffe296 : 0xff5a22;
+          this.sound.playCheckBell();
+          this.effects.spawnShockwave(attacker.root.position, kCol, 3.6);
+          this.effects.triggerImpactFlash(attacker.root.position.clone().add(new THREE.Vector3(0, 1.8, 0)), kCol, 150);
+          this.addCameraShake(0.28, 0.25);
+          victim.playAnim('impact', { loop: false, timeScale: 0.95 });
+          victim.setPoseOverride('stagger');
+          if (a.usedCinematic && a.combatCam?.finisherCamPos) {
+            this.tweenCamera(a.combatCam.finisherCamPos, a.combatCam.combatCamTarget, 0.48, COMBAT_FOV);
+          }
+        }
+        if (a.parried && victim) {
+          const stag = Math.min(1, (p - 0.30) / 0.70);
+          victim.root.position.copy(a.victimStartPos).addScaledVector(a.dir, stag * 0.34);
         }
       } else if (attacker.type === 'r') {
         // ROOK: Siege Fortress revs up furnace & unleashes rattling war-horn shockwave!
